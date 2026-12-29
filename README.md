@@ -30,7 +30,7 @@ Options, in Jellyfin under "Client Settings" in the user menu or on the start pa
 | Option | Default | Use |
 |---|---|---|
 | Lighter images | Automatic | Smaller cover images, no shadows and fades. Faster on small TVs. |
-| Styled subtitles as plain text | Automatic | ASS/SSA subtitles without fonts, colors and drawings. Signs are shown at their place in the picture. If that is not possible, for example if there are too many, they are shown above the spoken text. Texts at the same time are shown together. Their renderer can use up the memory of a small TV, which then restarts the app. |
+| Styled subtitles as plain text | Automatic | ASS/SSA subtitles without fonts, drawings and animations. Signs are shown at their place in the picture, with about their original size and, if they are easy to read, their original colors. If that is not possible, for example if there are too many, they are shown above the spoken text. Texts at the same time are shown together. Their renderer can use up the memory of a small TV, which then restarts the app. |
 | Start the next episode after | As Jellyfin | 5 to 30 seconds instead of the end of the credits. The countdown starts with the credits. If a short scene follows them, a third button skips only the credits. Without credits, or with a long scene after them, the episode plays to its end. |
 | After the countdown | Start the next episode | Or skip only the credits, if a short scene follows them. Leave the action for credits in the Jellyfin settings at "Ask to skip", otherwise Jellyfin itself skips that scene. |
 | Continue playlists | Off | A playlist started from a phone continues with the first item you have not watched. Shuffled playlists and a chosen item start as sent. |

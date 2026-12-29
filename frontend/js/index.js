@@ -447,6 +447,7 @@ function getTextToInject(success, failure) {
         'js/inject/remoteVolume.js',
         'js/inject/capabilities.js',
         'js/inject/lightImages.js',
+        'js/inject/signLooks.js',
         'js/inject/signPlaces.js',
         'js/inject/plainSubtitles.js',
         'js/inject/nextEpisode.js',

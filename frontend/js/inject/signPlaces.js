@@ -25,11 +25,11 @@
     var MOST_SIGNS = 15; // at the same time, more are karaoke or animated letters
     var FARTHEST_SHIFT = 20;
     // Measured on screenshots of a TV with the default subtitle size
-    var SIGN_SIZE = { row: 4.8, letter: 1.1, padding: 1 };
+    var SIGN_SIZE = { row: 1.2, letter: 0.275, padding: 1 }; // row and letter for each percent of letter height
     var SPOKEN_SIZE = { row: 7.8, letter: 1.6, padding: 1 };
     var SPOKEN_BOTTOM = 84.6;
     var SIGN_STYLE = 'transform:translateX(-50%);white-space:nowrap;padding:0 .5vw;'
-        + 'background:rgba(0,0,0,.6);font-size:4vh;line-height:1.2';
+        + 'line-height:1.2;font-size:';
 
     // The rows of one kind, with their fields named as in the Format line of the section
     function readRows(styledFile, section, kind) {
@@ -65,18 +65,17 @@
     }
 
     // The server does not say which style a line has. It is found by its text.
-    function readStyleAlignments(styledFile) {
-        var alignmentOfStyle = {};
-        var alignmentOfText = Object.create(null);
+    function readTextStyles(styledFile) {
+        var styles = Object.create(null);
+        var styleOfText = Object.create(null);
 
         readRows(styledFile, '[V4+ Styles]', 'Style').forEach(function (style) {
-            alignmentOfStyle[style.Name] = Number(style.Alignment);
+            styles[style.Name] = style;
         });
         readRows(styledFile, '[Events]', 'Dialogue').forEach(function (dialogue) {
-            if (!POSITION.test(dialogue.Text) || ALIGNMENT_TAG.test(dialogue.Text)) return;
-            alignmentOfText[comparableText(dialogue.Text)] = alignmentOfStyle[dialogue.Style];
+            if (POSITION.test(dialogue.Text)) styleOfText[comparableText(dialogue.Text)] = styles[dialogue.Style];
         });
-        return alignmentOfText;
+        return styleOfText;
     }
 
     // The size to which positions refer and the picture without black bars, or null
@@ -92,7 +91,7 @@
         return {
             columns: Number(columns[1]), rows: Number(rows[1]),
             left: (100 - width) / 2, top: (100 - height) / 2, width: width, height: height,
-            styleAlignments: readStyleAlignments(styledFile)
+            textStyles: readTextStyles(styledFile)
         };
     }
 
@@ -123,13 +122,25 @@
         return Math.max(SCREEN_MARGIN, Math.min(start, 100 - SCREEN_MARGIN - length));
     }
 
-    // Where a sign belongs on the screen, or null if it has no place or is too large
+    // A sign that is too wide gets smaller letters.
+    function signSize(text, wantedSize) {
+        var width = boxSize(text, SIGN_SIZE).width - SIGN_SIZE.padding; // of one percent
+        var fittingSize = (100 - 2 * SCREEN_MARGIN - SIGN_SIZE.padding) / width;
+
+        return Math.max(window.AppSignLooks.SMALLEST_SIZE, Math.min(wantedSize, fittingSize));
+    }
+
+    // Where a sign belongs on the screen and its look, or null if it has no place or is too large
     function findBox(styledText, text, picture) {
         var position = POSITION.exec(styledText);
         var tag = ALIGNMENT_TAG.exec(styledText);
-        var alignment = tag ? Number(tag[1])
-            : picture.styleAlignments[comparableText(styledText)] || BOTTOM_CENTER;
-        var box = boxSize(text, SIGN_SIZE);
+        var style = picture.textStyles[comparableText(styledText)] || {};
+        var alignment = tag ? Number(tag[1]) : Number(style.Alignment) || BOTTOM_CENTER;
+        var look = window.AppSignLooks.readLook(styledText, style, picture);
+        var size = signSize(text, look.size);
+        var box = boxSize(text, {
+            row: SIGN_SIZE.row * size, letter: SIGN_SIZE.letter * size, padding: SIGN_SIZE.padding
+        });
         var widthsLeftOfAnchor = (alignment - 1) % 3 / 2;
         var heightsAboveAnchor = (2 - Math.floor((alignment - 1) / 3)) / 2;
         var anchorLeft;
@@ -140,6 +151,7 @@
         anchorTop = picture.top + position[2] / picture.rows * picture.height;
         box.left = keepOnScreen(anchorLeft - box.width * widthsLeftOfAnchor, box.width);
         box.top = keepOnScreen(anchorTop - box.height * heightsAboveAnchor, box.height);
+        box.look = tenths(size) + 'vh;' + look.colors;
         return box;
     }
 
@@ -189,9 +201,9 @@
         return Math.round(percent * 10) / 10;
     }
 
-    function signMarkup(text, box) {
+    function signMarkup(text, box, look) {
         return '<span style="position:fixed;left:' + tenths(box.left + box.width / 2) + 'vw;top:' + tenths(box.top)
-            + 'vh;' + SIGN_STYLE + '">' + text + '</span>';
+            + 'vh;' + SIGN_STYLE + look + '">' + text + '</span>';
     }
 
     // The signs ({ text, box }) at their places, or null if there is no room for all of them
@@ -204,7 +216,7 @@
 
             if (!box) return false;
             takenBoxes.push(box);
-            markup += signMarkup(sign.text, box);
+            markup += signMarkup(sign.text, box, sign.box.look);
             return true;
         });
 

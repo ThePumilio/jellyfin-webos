@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { run, range, createServerAnswers } = require('./helper');
 
-const SCRIPTS = ['inject/serverAnswers.js', 'inject/signPlaces.js', 'inject/plainSubtitles.js'];
+const SCRIPTS = ['inject/serverAnswers.js', 'inject/signLooks.js', 'inject/signPlaces.js', 'inject/plainSubtitles.js'];
 
 // Loads the scripts into a page and returns what its server answers.
 function loadWithServer(isOptionOn, globals) {
@@ -171,6 +171,50 @@ test('a sign without an alignment tag uses the alignment of its style', async ()
     assert.deepEqual((await loadSigns([styledText])).signs.map((sign) => sign.top), [40.4], 'bottom center without a style');
 });
 
+// The CSS of a single sign. Colors in the original file are &HBBGGRR.
+async function loadLook(tags, { style, text } = {}) {
+    const styledText = `{\\an5\\pos(320,180)${tags}}${text || 'Sign'}`;
+    const styledFile = STYLED_HEAD.replace('Fontsize, Alignment', 'Fontsize, PrimaryColour, OutlineColour, Outline, Alignment')
+        .replace('Default,20,2', `Default,${style || '20,&H00FFFFFF,&H00000000,0'},2`) + dialogue('Default', styledText);
+    const [[markup]] = await loadLines([[styledText, 1, 3]], { styledFile });
+
+    return {
+        size: Number(/font-size:([\d.]+)vh/.exec(markup)[1]),
+        color: /[^-]color:([^;"]+)/.exec(markup)[1],
+        outline: (/text-shadow:[^"]*(rgb\([^)]+\))"/.exec(markup) || [])[1],
+        ground: (/background:([^;"]+)/.exec(markup) || [])[1]
+    };
+}
+
+test('a sign has about its original size', async () => {
+    const sizeOf = async (tags, options) => (await loadLook(tags, options)).size;
+
+    assert.equal(await sizeOf(''), 4.8, 'from the style');
+    assert.equal(await sizeOf('\\fs30'), 7.3);
+    assert.equal(await sizeOf('\\fs15\\fscy200'), 7.3);
+    assert.equal(await sizeOf('\\fs30\\t(0,500,\\fscy300\\clip(0,0,9,9)\\fs90)'), 7.3, 'without the animation');
+    assert.equal(await sizeOf('\\fs5'), 3.2, 'large enough to read');
+    assert.equal(await sizeOf('\\fs200'), 9);
+    assert.equal(await sizeOf('\\fs30', { text: 'A long sentence '.repeat(5) }), 4.3, 'as wide as the screen');
+});
+
+test('a sign keeps its colors if they are easy to read', async () => {
+    const dark = 'rgba(0,0,0,.6)';
+    const light = 'rgba(255,255,255,.75)';
+    const colorsOf = async (tags, style) => {
+        const { color, outline, ground } = await loadLook(tags, { style });
+        return [color, outline, ground];
+    };
+
+    assert.deepEqual(await colorsOf('\\c&H2764F0&\\3c&HF2F4F1&\\bord3'), ['rgb(255,255,255)', undefined, dark],
+        'orange on white is hard to read');
+    assert.deepEqual(await colorsOf('\\c&H625143&\\3c&HFDF8E6&\\bord1.5'), ['rgb(67,81,98)', 'rgb(230,248,253)', undefined]);
+    assert.deepEqual(await colorsOf('', '20,&H00FFFFFF,&H00414040,1.8'), ['rgb(255,255,255)', 'rgb(64,64,65)', undefined], 'from the style');
+    assert.deepEqual(await colorsOf('\\bord0', '20,&H00FFFFFF,&H00414040,1.8'), ['rgb(255,255,255)', undefined, dark]);
+    assert.deepEqual(await colorsOf('\\1c&H01102E&'), ['rgb(46,16,1)', undefined, light], 'dark text');
+    assert.deepEqual(await colorsOf('\\t(\\c&H000000&)\\c&H00FFFF&'), ['rgb(255,255,0)', undefined, dark], 'without the animation');
+});
+
 test('signs do not cover each other or the spoken text', async () => {
     const spoken = 'A spoken sentence that is long\nand has two rows';
     // Three columns of labels, closer together than they are high
@@ -198,7 +242,7 @@ test('signs that do not fit are shown as without positions', async () => {
 
     assert.equal((await loadSigns(fifteen)).signs.length, 15);
     await asBefore(fifteen.concat('{\\pos(600,40)}more'));
-    await asBefore([sign, `{\\pos(320,100)}${'wide '.repeat(20)}`]);
+    await asBefore([sign, `{\\pos(320,100)}${'wide '.repeat(22)}`]);
     await asBefore(range(0, 12).map((number) => `{\\pos(320,180)}Label ${number}`));
     await asBefore([sign], { styledFile: 'PlayResX: 640\n' });
     await asBefore([sign], { aspectRatio: undefined });
