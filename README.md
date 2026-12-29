@@ -13,6 +13,16 @@ Fixed for every TV:
 - The TV stays in the cast menu of the phone after a restart of the server.
 - Long playlists sent from a phone play completely and in the order of the playlist.
 
+Problems on LG TVs this fork helps with:
+
+- The app restarts or runs out of memory while a video with ASS/SSA subtitles plays, often after seeking.
+- Scrolling through the library is slow or stutters on an older or cheaper LG TV.
+- The TV is missing in the cast menu ("Play on") after a restart of the Jellyfin server.
+- The volume control in the Jellyfin phone app does nothing on the TV or on a sound bar connected with ARC.
+- A long playlist sent from a phone stops early, does not start or plays in the wrong order.
+
+Tested on an LG UM7100 with webOS 4.10 and Jellyfin 12.4.
+
 Options, in Jellyfin under "Client Settings" in the user menu or on the start page of the app:
 
 | Option | Default | Use |
