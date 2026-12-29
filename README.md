@@ -20,7 +20,7 @@ Options, in Jellyfin under "Client Settings" in the user menu or on the start pa
 |---|---|---|
 | Lighter images | Automatic | Smaller cover images, no shadows and fades. Faster on small TVs. |
 | Styled subtitles as plain text | Automatic | ASS/SSA subtitles without fonts, colors and positions. Their renderer can use up the memory of a small TV, which then restarts the app. |
-| Start the next episode after | As Jellyfin | 5 to 30 seconds instead of the end of the credits. |
+| Start the next episode after | As Jellyfin | 5 to 30 seconds instead of the end of the credits. Without credits, or with a scene after them, the episode plays to its end. |
 | Phone controls the TV volume | On | Volume commands from another Jellyfin app change the TV or the sound bar. Turn it off if the sound becomes too quiet. |
 | Sound bar (ARC): highest level | Unknown | Number of volume levels of the sound bar. While unknown, a phone changes the volume only in small steps. |
 | Sound bar (ARC): level shown as 100 % | Unknown | Highest level a phone can set. Needs the highest level above. |

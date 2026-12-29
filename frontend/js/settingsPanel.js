@@ -51,8 +51,8 @@ var settingsPanel = (function () {
             return { value: seconds, text: seconds ? seconds + ' s' : inLanguage('As Jellyfin', 'Wie Jellyfin') };
         }),
         title: inLanguage('Start the next episode after', 'Nächste Folge starten nach'),
-        help: inLanguage('Counts from the moment the next episode is offered.',
-            'Zählt ab dem Moment, in dem die nächste Folge angeboten wird.')
+        help: inLanguage('Only during credits that last until the end. Other episodes play completely.',
+            'Nur während eines Abspanns, der bis zum Ende geht. Andere Folgen laufen ganz durch.')
     }, {
         name: 'remoteVolume',
         choices: ON_OFF,
