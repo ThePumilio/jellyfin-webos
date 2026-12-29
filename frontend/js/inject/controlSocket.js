@@ -37,17 +37,10 @@
         }
     };
 
-    // Jellyfin 12 rejects the legacy api_key parameter on /socket (403), so an
-    // older jellyfin-web never becomes a remote control target.
-    function useCurrentKeyName(url) {
-        return String(url).replace(/(\/socket\?(?:.*&)?)api_key=/, '$1ApiKey=');
-    }
-
     function PatchedWebSocket(url, protocols) {
-        var address = useCurrentKeyName(url);
-        var socket = protocols === undefined ? new NativeWebSocket(address) : new NativeWebSocket(address, protocols);
+        var socket = protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols);
 
-        if (/\/socket\?/.test(address)) {
+        if (/\/socket\?/.test(url)) {
             handlers.forEach(function (handler) { socket.addEventListener('message', handler); });
         }
         return socket;

@@ -10,7 +10,7 @@ A fork of [jellyfin/jellyfin-webos](https://github.com/jellyfin/jellyfin-webos),
 Fixed for every TV:
 
 - The TV signs in as this app, not as "Jellyfin Web" with a second device id.
-- Remote control from a phone works with Jellyfin 12, also after a restart of the server.
+- The TV stays in the cast menu of the phone after a restart of the server.
 - Long playlists sent from a phone play completely and in the order of the playlist.
 
 Options, in Jellyfin under "Client Settings" in the user menu or on the start page of the app:

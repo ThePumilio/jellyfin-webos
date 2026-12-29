@@ -8,11 +8,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { run, FakeSocket } = require('./helper');
 
-test('control socket uses ApiKey, other sockets are left alone', () => {
+test('only messages of the control socket are handled', () => {
     const page = run(['inject/controlSocket.js'], { WebSocket: FakeSocket });
-    const openedUrl = (url) => new page.WebSocket(url).url;
+    const received = [];
+    const send = (url) => new page.WebSocket(url).dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ MessageType: 'Play', Data: { from: url } })
+    }));
 
-    assert.equal(openedUrl('wss://s/socket?api_key=a&deviceId=b'), 'wss://s/socket?ApiKey=a&deviceId=b');
-    assert.equal(openedUrl('wss://s/socket?deviceId=b&api_key=a'), 'wss://s/socket?deviceId=b&ApiKey=a');
-    assert.equal(openedUrl('wss://s/other?api_key=a'), 'wss://s/other?api_key=a');
+    page.AppControlSocket.onMessage('Play', (message) => received.push(message.Data.from));
+    send('wss://s/other?ApiKey=a');
+    send('wss://s/socket?ApiKey=a');
+    assert.deepEqual(received, ['wss://s/socket?ApiKey=a']);
 });
