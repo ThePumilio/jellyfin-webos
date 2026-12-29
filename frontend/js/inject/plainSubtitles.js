@@ -20,6 +20,13 @@
     // \p1 starts a drawing, for example the box behind a sign, and \p0 ends it.
     var DRAWING = /\{[^}]*\\p[1-9][^}]*\}[\s\S]*?(?=\{[^}]*\\p0[^}]*\}|$)/g;
     var TAGS_AND_COMMENTS = /\{[^}]*\}/g;
+    var POSITIONED = /\{[^}]*\\(pos|move)\(/;
+    var LINE_BREAK = /\r?\n|\\N/i;
+    var HARD_SPACE = /\\h/g;
+    var SHORTEST_TICKS = 2000000; // 0.2 seconds
+    var MOST_TEXTS = 3; // at the same time
+    var SIGN_START = '<span style="display:inline-block;font-size:70%;line-height:1.2">';
+    var SIGN_END = '</span>';
     var STYLED_FILE = /\/Stream\.(ass|ssa)(?=\?|$)/i;
 
     var styledStreams = {}; // by path
@@ -48,13 +55,83 @@
         });
     });
 
-    // The converted text still has the drawings as numbers, and jellyfin-web
-    // shows only one of several lines at the same time.
-    window.AppServerAnswers.onAnswer(SUBTITLE_URL, function (subtitles, url) {
-        if (!styledStreams[streamPath(url)]) return;
-        subtitles.TrackEvents = subtitles.TrackEvents.filter(function (line) {
-            line.Text = line.Text.replace(DRAWING, '').replace(TAGS_AND_COMMENTS, '');
-            return line.Text.trim();
+    function plainText(styledText) {
+        return styledText.replace(DRAWING, '').replace(TAGS_AND_COMMENTS, '').replace(HARD_SPACE, ' ')
+            .split(LINE_BREAK).map(function (row) { return row.trim(); }).filter(Boolean).join('\n');
+    }
+
+    // Sorted by start. Old browsers do not keep the order of equal elements.
+    function readLines(trackEvents) {
+        return trackEvents.map(function (event, order) {
+            return {
+                text: plainText(event.Text),
+                isSign: POSITIONED.test(event.Text),
+                order: order,
+                start: event.StartPositionTicks,
+                end: event.EndPositionTicks
+            };
+        }).filter(function (line) {
+            return line.text && line.end > line.start;
+        }).sort(function (a, b) {
+            return a.start - b.start || a.order - b.order;
         });
+    }
+
+    // The times at which the visible text changes, without very short steps
+    function findChangeTimes(lines) {
+        var times = [];
+        var changeTimes = [];
+
+        lines.forEach(function (line) { times.push(line.start, line.end); });
+        times.sort(function (a, b) { return a - b; });
+        times.forEach(function (time) {
+            if (!changeTimes.length || time - changeTimes[changeTimes.length - 1] >= SHORTEST_TICKS) changeTimes.push(time);
+        });
+        return changeTimes;
+    }
+
+    // Signs above and smaller, spoken text below, so that it stays in its place
+    function joinTexts(visibleLines) {
+        var signs = visibleLines.filter(function (line) { return line.isSign; });
+        var spoken = visibleLines.filter(function (line) { return !line.isSign; });
+
+        return signs.concat(spoken).filter(function (line, i, lines) {
+            return !lines.slice(i + 1).some(function (later) { return later.text === line.text; });
+        }).slice(-MOST_TEXTS).map(function (line) {
+            return line.isSign ? SIGN_START + line.text + SIGN_END : line.text;
+        }).join('\n');
+    }
+
+    // One event for each moment, with all texts that are visible then
+    function mergeOverlaps(trackEvents) {
+        var lines = readLines(trackEvents);
+        var changeTimes = findChangeTimes(lines);
+        var nextLine = 0;
+        var visibleLines = [];
+        var merged = [];
+
+        changeTimes.slice(1).forEach(function (end, i) {
+            var start = changeTimes[i];
+            var middle = (start + end) / 2;
+            var previous = merged[merged.length - 1];
+            var text;
+
+            while (nextLine < lines.length && lines[nextLine].start <= middle) visibleLines.push(lines[nextLine++]);
+            visibleLines = visibleLines.filter(function (line) { return line.end > middle; });
+            text = joinTexts(visibleLines);
+            if (!text) return;
+            if (previous && previous.Text === text && previous.EndPositionTicks === start) {
+                previous.EndPositionTicks = end;
+            } else {
+                merged.push({ Text: text, StartPositionTicks: start, EndPositionTicks: end });
+            }
+        });
+        return merged;
+    }
+
+    // The converted text still has the drawings as numbers, and jellyfin-web
+    // shows only the first of several lines at the same time.
+    window.AppServerAnswers.onAnswer(SUBTITLE_URL, function (subtitles, url) {
+        if (styledStreams[streamPath(url)]) subtitles.TrackEvents = mergeOverlaps(subtitles.TrackEvents);
     });
 })();

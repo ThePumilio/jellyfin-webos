@@ -58,24 +58,48 @@ test('styled subtitles are requested as text', () => {
     assert.equal(serverWithOptionOff.request('/Items/1/PlaybackInfo'), playbackInfo, 'option off');
 });
 
-test('drawings and comments do not appear as text', async () => {
-    const box = 'm 0 0 l 0 14 l 26 14 l 26 0 l 0 0';
-    const lines = [
-        `{\\p1\\c&H000000&\\pos(461.24,210.53)}${box}`,
-        `{\\p1}${box}{\\p0}Sign`,
-        '{\\pos(375.6,200.3)}Chelsea joined\nthe group!',
-        'It spins. {ring launcher}'
-    ];
-    const answer = JSON.stringify({ TrackEvents: lines.map((Text) => ({ Text, StartPositionTicks: 1 })) });
+// What a page gets for these ASS lines: [text, start in seconds, end in seconds]
+async function loadLines(lines, subtitleIndex = 3) {
+    const TICKS_PER_SECOND = 10000000;
     const server = loadWithServer(true);
-    const load = async (url) => JSON.parse(await (await server.page.fetch(url)).text()).TrackEvents.map(({ Text }) => Text);
 
     server.answer = JSON.stringify({ MediaSources: [{ MediaStreams: [{
         Type: 'Subtitle', Codec: 'ass', DeliveryMethod: 'External', DeliveryUrl: '/Videos/1/1/Subtitles/3/0/Stream.ass?ApiKey=a'
     }] }] });
     server.request('https://s/Items/1/PlaybackInfo');
-    server.answer = answer;
-    assert.deepEqual(await load('https://s/Videos/1/1/Subtitles/3/0/Stream.js?ApiKey=a'),
-        ['Sign', 'Chelsea joined\nthe group!', 'It spins. ']);
-    assert.deepEqual(await load('https://s/Videos/1/1/Subtitles/4/0/Stream.js?ApiKey=a'), lines, 'another subtitle');
+    server.answer = JSON.stringify({ TrackEvents: lines.map(([Text, start, end]) => ({
+        Text, StartPositionTicks: start * TICKS_PER_SECOND, EndPositionTicks: end * TICKS_PER_SECOND
+    })) });
+    const response = await server.page.fetch(`https://s/Videos/1/1/Subtitles/${subtitleIndex}/0/Stream.js?ApiKey=a`);
+
+    return JSON.parse(await response.text()).TrackEvents
+        .map((line) => [line.Text, line.StartPositionTicks / TICKS_PER_SECOND, line.EndPositionTicks / TICKS_PER_SECOND]);
+}
+
+// Signs are smaller than spoken text.
+const small = (text) => `<span style="display:inline-block;font-size:70%;line-height:1.2">${text}</span>`;
+
+test('drawings and comments do not appear as text', async () => {
+    const box = 'm 0 0 l 0 14 l 26 14 l 26 0 l 0 0';
+    const lines = [
+        [`{\\p1\\c&H000000&\\pos(461.24,210.53)}${box}`, 1, 2],
+        [`{\\p1}${box}{\\p0}Sign`, 3, 4],
+        ['{\\pos(375.6,200.3)}Chelsea joined\nthe\\hgroup!', 5, 6],
+        ['It spins. {ring launcher}', 7, 8]
+    ];
+
+    assert.deepEqual(await loadLines(lines), [['Sign', 3, 4], [small('Chelsea joined\nthe group!'), 5, 6], ['It spins.', 7, 8]]);
+    assert.deepEqual(await loadLines(lines, 4), lines, 'another subtitle');
+});
+
+test('texts at the same time are shown together', async () => {
+    const sign = (text) => `{\\pos(1,2)}${text}`;
+
+    assert.deepEqual(await loadLines([[sign('Next time'), 1, 4], ['{\\move(1,2,3,4)}Title', 1, 4]]), [[`${small('Next time')}\n${small('Title')}`, 1, 4]]);
+    assert.deepEqual(await loadLines([['later', 8, 9], ['spoken', 2, 4], [sign('sign'), 1, 5]]),
+        [[small('sign'), 1, 2], [`${small('sign')}\nspoken`, 2, 4], [small('sign'), 4, 5], ['later', 8, 9]], 'spoken text is below');
+    assert.deepEqual(await loadLines([['same', 1, 3], [sign('same'), 1, 3]]), [['same', 1, 3]]);
+    assert.deepEqual(await loadLines([['spoken', 1, 3]].concat(['a', 'b', 'c', 'd'].map((text) => [sign(text), 1, 3]))),
+        [[`${small('c')}\n${small('d')}\nspoken`, 1, 3]], 'not too many');
+    assert.deepEqual(await loadLines([['one', 1, 3.05], ['two', 3, 5]]), [['one', 1, 3], ['two', 3, 5]], 'no flicker');
 });
