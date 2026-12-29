@@ -43,8 +43,8 @@ var settingsPanel = (function () {
         name: 'plainSubtitles',
         choices: AUTO_ON_OFF,
         title: inLanguage('Styled subtitles as plain text', 'Gestaltete Untertitel als einfacher Text'),
-        help: inLanguage('ASS/SSA subtitles without fonts, colors and positions. Prevents restarts for lack of memory.',
-            'ASS/SSA-Untertitel ohne Schriften, Farben und Positionen. Verhindert Neustarts wegen Speichermangel.')
+        help: inLanguage('ASS/SSA subtitles without fonts and colors; signs stay in place. Prevents restarts for lack of memory.',
+            'ASS/SSA-Untertitel ohne Schriften und Farben, Schilder an ihrer Stelle. Verhindert Neustarts wegen Speichermangel.')
     }, {
         name: 'nextEpisodeSeconds',
         choices: [0, 5, 10, 15, 20, 30].map(function (seconds) {

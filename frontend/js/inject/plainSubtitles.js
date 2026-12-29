@@ -21,17 +21,18 @@
     var DRAWING = /\{[^}]*\\p[1-9][^}]*\}[\s\S]*?(?=\{[^}]*\\p0[^}]*\}|$)/g;
     var TAGS_AND_COMMENTS = /\{[^}]*\}/g;
     var POSITIONED = /\{[^}]*\\(pos|move)\(/;
-    var LINE_BREAK = /\r?\n|\\N/i;
+    var LINE_BREAK = /\r?\n|\\N/gi;
     var HARD_SPACE = /\\h/g;
     var SHORTEST_TICKS = 2000000; // 0.2 seconds
     var MOST_TEXTS = 3; // at the same time
+    var MOST_LINES_TO_PLACE = 3000; // more take too long on a TV
     var LABEL_LENGTH = 20; // a sign up to this length is a label, such as a word on a drawing
     var LABEL_SEPARATOR = ' · ';
     var SIGN_START = '<span style="display:inline-block;font-size:70%;line-height:1.2">';
     var SIGN_END = '</span>';
     var STYLED_FILE = /\/Stream\.(ass|ssa)(?=\?|$)/i;
 
-    var styledStreams = {}; // by path
+    var styledStreams = {}; // by path, with the aspect ratio of the video
 
     if (!window.AppSettings || !window.AppSettings.plainSubtitles) return;
 
@@ -49,8 +50,11 @@
     // The server converts to the format that the file name asks for.
     window.AppServerAnswers.onAnswer(PLAYBACK_INFO_URL, function (playback) {
         (playback.MediaSources || []).forEach(function (source) {
-            (source.MediaStreams || []).filter(isStyledSubtitle).forEach(function (stream) {
-                styledStreams[streamPath(stream.DeliveryUrl)] = true;
+            var streams = source.MediaStreams || [];
+            var video = streams.filter(function (stream) { return stream.Type === 'Video'; })[0] || {};
+
+            streams.filter(isStyledSubtitle).forEach(function (stream) {
+                styledStreams[streamPath(stream.DeliveryUrl)] = { videoRatio: video.AspectRatio || '' };
                 stream.Codec = 'vtt';
                 stream.DeliveryUrl = stream.DeliveryUrl.replace(STYLED_FILE, '/Stream.vtt');
             });
@@ -59,15 +63,19 @@
 
     function plainText(styledText) {
         return styledText.replace(DRAWING, '').replace(TAGS_AND_COMMENTS, '').replace(HARD_SPACE, ' ')
-            .split(LINE_BREAK).map(function (row) { return row.trim(); }).filter(Boolean).join('\n');
+            .replace(LINE_BREAK, '\n').split('\n').map(function (row) { return row.trim(); }).filter(Boolean).join('\n');
     }
 
     // Sorted by start. Old browsers do not keep the order of equal elements.
-    function readLines(trackEvents) {
+    function readLines(trackEvents, picture) {
         return trackEvents.map(function (event, order) {
+            var text = plainText(event.Text);
+            var isSign = POSITIONED.test(event.Text);
+
             return {
-                text: plainText(event.Text),
-                isSign: POSITIONED.test(event.Text),
+                text: text,
+                isSign: isSign,
+                box: isSign && picture ? window.AppSignPlaces.findBox(event.Text, text, picture) : null,
                 order: order,
                 start: event.StartPositionTicks,
                 end: event.EndPositionTicks
@@ -114,19 +122,40 @@
         }].concat(others);
     }
 
-    // Signs above and smaller, spoken text below, so that it stays in its place
-    function joinTexts(visibleLines) {
+    function isSpoken(line) {
+        return !line.isSign;
+    }
+
+    // Signs at their place and spoken text below, or null
+    function placedText(visibleLines) {
         var signs = visibleLines.filter(function (line) { return line.isSign; });
-        var spoken = visibleLines.filter(function (line) { return !line.isSign; });
+        var spoken = withoutRepeats(visibleLines.filter(isSpoken)).slice(-MOST_TEXTS);
+        var spokenText = spoken.map(function (line) { return line.text; }).join('\n');
+        var placedSigns = signs.length ? window.AppSignPlaces.placeSigns(signs, spokenText) : null;
+
+        return placedSigns === null ? null : placedSigns + spokenText;
+    }
+
+    // Signs above and smaller, spoken text below, so that it stays in its place
+    function listedText(visibleLines) {
+        var signs = visibleLines.filter(function (line) { return line.isSign; });
+        var spoken = visibleLines.filter(isSpoken);
 
         return joinLabels(withoutRepeats(signs.concat(spoken))).slice(-MOST_TEXTS).map(function (line) {
             return line.isSign ? SIGN_START + line.text + SIGN_END : line.text;
         }).join('\n');
     }
 
+    // Without a picture, no sign can be placed.
+    function joinTexts(visibleLines, picture) {
+        var placed = picture ? placedText(visibleLines) : null;
+
+        return placed === null ? listedText(visibleLines) : placed;
+    }
+
     // One event for each moment, with all texts that are visible then
-    function mergeOverlaps(trackEvents) {
-        var lines = readLines(trackEvents);
+    function mergeOverlaps(trackEvents, picture) {
+        var lines = readLines(trackEvents, picture);
         var changeTimes = findChangeTimes(lines);
         var nextLine = 0;
         var visibleLines = [];
@@ -140,7 +169,7 @@
 
             while (nextLine < lines.length && lines[nextLine].start <= middle) visibleLines.push(lines[nextLine++]);
             visibleLines = visibleLines.filter(function (line) { return line.end > middle; });
-            text = joinTexts(visibleLines);
+            text = joinTexts(visibleLines, picture);
             if (!text) return;
             if (previous && previous.Text === text && previous.EndPositionTicks === start) {
                 previous.EndPositionTicks = end;
@@ -151,9 +180,23 @@
         return merged;
     }
 
+    function canPlaceSigns(trackEvents) {
+        return trackEvents.length <= MOST_LINES_TO_PLACE
+            && trackEvents.some(function (event) { return POSITIONED.test(event.Text); });
+    }
+
     // The converted text still has the drawings as numbers, and jellyfin-web
     // shows only the first of several lines at the same time.
-    window.AppServerAnswers.onAnswer(SUBTITLE_URL, function (subtitles, url) {
-        if (styledStreams[streamPath(url)]) subtitles.TrackEvents = mergeOverlaps(subtitles.TrackEvents);
+    window.AppServerAnswers.onAnswer(SUBTITLE_URL, function (subtitles, url, mayAnswerLater) {
+        var stream = styledStreams[streamPath(url)];
+
+        function merge(picture) {
+            subtitles.TrackEvents = mergeOverlaps(subtitles.TrackEvents, picture);
+        }
+
+        if (!stream) return undefined;
+        if (!mayAnswerLater || !canPlaceSigns(subtitles.TrackEvents)) return merge(null);
+        // Only the original file says to which size the positions refer.
+        return window.AppSignPlaces.loadPicture(url.replace(/Stream\.js/i, 'Stream.ass'), stream.videoRatio).then(merge);
     });
 })();

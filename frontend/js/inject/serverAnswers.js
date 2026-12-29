@@ -19,7 +19,8 @@
     var nativeFetch = window.fetch;
     var canChange = !!(nativeText && nativeText.get && nativeText.configurable);
 
-    // change(answer, url) gets the parsed answer and modifies it.
+    // change(answer, url, mayAnswerLater) gets the parsed answer and modifies it.
+    // Only if mayAnswerLater, it may return a promise and finish the change then.
     window.AppServerAnswers = {
         onAnswer: function (urlPattern, change) {
             if (canChange) changes.push({ urlPattern: urlPattern, change: change });
@@ -28,17 +29,31 @@
 
     if (!canChange) return;
 
+    function unchanged(text, error) {
+        console.log('Answer not changed: ' + error);
+        return text;
+    }
+
     function changedText(text, url, wantedChanges) {
         var answer;
 
         try {
             answer = JSON.parse(text);
-            wantedChanges.forEach(function (entry) { entry.change(answer, url); });
+            wantedChanges.forEach(function (entry) { entry.change(answer, url, false); });
             return JSON.stringify(answer);
         } catch (error) {
-            console.log('Answer not changed: ' + error);
-            return text;
+            return unchanged(text, error);
         }
+    }
+
+    function changedTextLater(text, url, wantedChanges) {
+        return Promise.resolve(text).then(JSON.parse).then(function (answer) {
+            var changesDone = wantedChanges.map(function (entry) { return entry.change(answer, url, true); });
+
+            return Promise.all(changesDone).then(function () { return JSON.stringify(answer); });
+        }).catch(function (error) {
+            return unchanged(text, error);
+        });
     }
 
     function findChanges(address) {
@@ -55,7 +70,9 @@
             return answer.then(function (response) {
                 if (response.status !== HTTP_OK) return response;
                 return response.text().then(function (text) {
-                    return new Response(changedText(text, address, wantedChanges), { headers: response.headers });
+                    return changedTextLater(text, address, wantedChanges);
+                }).then(function (text) {
+                    return new Response(text, { headers: response.headers });
                 });
             });
         };

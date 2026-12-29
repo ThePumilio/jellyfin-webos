@@ -438,7 +438,7 @@ function loadUrl(url, success, failure) {
 function getTextToInject(success, failure) {
     var bundle = {};
 
-    // The order counts: controlSocket.js and serverAnswers.js before the scripts that use them.
+    // The order counts: controlSocket.js, serverAnswers.js and signPlaces.js before the scripts that use them.
     var urls = [
         'js/webOS.js',
         'js/inject/controlSocket.js',
@@ -447,6 +447,7 @@ function getTextToInject(success, failure) {
         'js/inject/remoteVolume.js',
         'js/inject/capabilities.js',
         'js/inject/lightImages.js',
+        'js/inject/signPlaces.js',
         'js/inject/plainSubtitles.js',
         'js/inject/nextEpisode.js',
         'css/webOS.css'
