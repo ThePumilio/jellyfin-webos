@@ -479,8 +479,11 @@ function injectStyleText(document, text) {
     document.body.appendChild(style);
 }
 
+var releaseContent = null; // stops watching the content frame
+
 function handoff(url, bundle) {
     console.log("Handoff called with: ", url)
+    if (releaseContent) releaseContent();
     //hideConnecting();
 
     stopDiscovery();
@@ -490,38 +493,70 @@ function handoff(url, bundle) {
     var contentWindow = contentFrame.contentWindow;
 
     var timer;
+    var injectedDocument = null;
+
+    // jellyfin-web starts from deferred scripts, which run before
+    // DOMContentLoaded. NativeShell must exist by then, otherwise the TV signs
+    // in as "Jellyfin Web" with a second device id.
+    function injectShell() {
+        var contentDocument = contentFrame.contentDocument;
+
+        if (injectedDocument === contentDocument) return;
+        injectedDocument = contentDocument;
+
+        injectScriptText(contentDocument, 'window.AppInfo = ' + JSON.stringify(appInfo) + ';');
+        injectScriptText(contentDocument, 'window.DeviceInfo = ' + JSON.stringify(deviceInfo) + ';');
+
+        if (bundle.js) {
+            injectScriptText(contentDocument, bundle.js);
+        }
+    }
 
     function onLoad() {
         clearInterval(timer);
         contentFrame.contentDocument.removeEventListener('DOMContentLoaded', onLoad);
         contentFrame.removeEventListener('load', onLoad);
 
-        injectScriptText(contentFrame.contentDocument, 'window.AppInfo = ' + JSON.stringify(appInfo) + ';');
-        injectScriptText(contentFrame.contentDocument, 'window.DeviceInfo = ' + JSON.stringify(deviceInfo) + ';');
-
-        if (bundle.js) {
-            injectScriptText(contentFrame.contentDocument, bundle.js);
-        }
+        injectShell();
 
         if (bundle.css) {
             injectStyleText(contentFrame.contentDocument, bundle.css);
         }
+
+        // jellyfin-web may reload itself, for example after a change of its settings.
+        contentWindow = contentFrame.contentWindow;
+        contentWindow.addEventListener('unload', onUnload);
     }
+
+    releaseContent = function () {
+        clearInterval(timer);
+        contentWindow.removeEventListener('unload', onUnload);
+        contentFrame.removeEventListener('load', onLoad);
+        releaseContent = null;
+    };
 
     function onUnload() {
         contentWindow.removeEventListener('unload', onUnload);
 
+        var oldDocument = contentFrame.contentDocument;
+
+        clearInterval(timer);
+        contentFrame.addEventListener('load', onLoad);
         timer = setInterval(function () {
             var contentDocument = contentFrame.contentDocument;
 
             switch (contentDocument.readyState) {
                 case 'loading':
+                    // Still the old page, or the head is not parsed yet: try again.
+                    if (contentDocument === oldDocument || !contentDocument.head) break;
                     clearInterval(timer);
+                    injectShell();
                     contentDocument.addEventListener('DOMContentLoaded', onLoad);
                     break;
 
                 // In the case of "loading" is not caught
                 case 'interactive':
+                    if (contentDocument === oldDocument) break;
                     onLoad();
                     break;
             }
@@ -548,6 +583,7 @@ window.addEventListener('message', function (msg) {
 
     switch (msg.type) {
         case 'selectServer':
+            if (releaseContent) releaseContent();
             startDiscovery();
             document.querySelector('.container').style.display = '';
             hideConnecting();
