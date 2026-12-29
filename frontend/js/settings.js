@@ -19,6 +19,7 @@ var appSettings = (function () {
         lightImages: 'auto',
         plainSubtitles: 'auto',
         nextEpisodeSeconds: 0, // 0: as jellyfin-web does it
+        countdownAction: 'nextEpisode', // or 'skipCredits'
         resumePlaylists: 'off',
         remoteVolume: 'on',
         arcMax: 0,             // 0: unknown
@@ -69,6 +70,7 @@ var appSettings = (function () {
             lightImages: isOn(choices.lightImages),
             plainSubtitles: isOn(choices.plainSubtitles),
             nextEpisodeSeconds: choices.nextEpisodeSeconds,
+            countdownAction: choices.countdownAction,
             resumePlaylists: isOn(choices.resumePlaylists),
             remoteVolume: isOn(choices.remoteVolume),
             arcMax: choices.arcMax,

@@ -15,34 +15,42 @@ const TICKS_PER_SECOND = 10000000;
 const CREDITS_TO_THE_END = [{ Type: 'Outro', start: 50, end: 1425 }];
 
 // The "up next" dialog of jellyfin-web over a playing video
-function loadUpNext(nextEpisodeSeconds, segments = CREDITS_TO_THE_END) {
+function loadUpNext(nextEpisodeSeconds, segments = CREDITS_TO_THE_END, countdownAction = 'nextEpisode') {
     const intervalCallbacks = [];
     const video = { currentTime: 100, duration: 1440, paused: false, currentSrc: `https://s/Videos/${ITEM_ID}/stream.mkv` };
-    const countdown = { textContent: COUNTDOWN_OF_JELLYFIN };
+    const countdown = { textContent: COUNTDOWN_OF_JELLYFIN, outerHTML: '<span></span>' };
     const upNext = { clicks: 0, isOpen: true, video, countdown, intervalCallbacks };
-    const startButton = { click() { upNext.clicks++; upNext.isOpen = false; } };
+    const startButton = { click() { upNext.clicks++; upNext.isOpen = false; }, focus() { page.activeElement = this; } };
     const hideButton = {
         click() { upNext.isOpen = false; },
         insertAdjacentHTML(position, html) {
-            upNext.skipButton = { html, addEventListener(type, listener) { this.click = listener; } };
+            upNext.skipButton = {
+                html, addEventListener(type, listener) { this.click = listener; }, focus() { page.activeElement = this; }
+            };
         }
     };
+    const heading = {
+        get textContent() { return this.before + countdown.textContent; },
+        set innerHTML(html) { this.before = html.replace(/<.*/, ''); }
+    };
+    const page = { querySelector: (selector) => selector === 'video' ? video : upNext.isOpen ? dialog : null };
     const dialog = {
         querySelector: (selector) => ({
             '.upNextDialog-countdownText': countdown,
+            '.upNextDialog-nextVideoText': heading,
             '.btnStartNow': startButton,
             '.btnHide': hideButton,
             '.btnSkipCredits': upNext.skipButton
         })[selector]
     };
 
-    upNext.server = createServerAnswers();
+    Object.assign(upNext, { page, heading, startButton, hideButton, server: createServerAnswers() });
     run(['inject/serverAnswers.js', 'inject/nextEpisode.js'], {
         XMLHttpRequest: upNext.server.XMLHttpRequest,
-        AppSettings: { nextEpisodeSeconds },
+        AppSettings: { nextEpisodeSeconds, countdownAction },
         navigator: { language: 'de-DE' },
         setInterval: (callback) => intervalCallbacks.push(callback),
-        document: { querySelector: (selector) => selector === 'video' ? video : upNext.isOpen ? dialog : null },
+        document: page,
         ApiClient: {
             getUrl: (path) => path,
             getJSON: async (url) => ({
@@ -67,6 +75,8 @@ function loadUpNext(nextEpisodeSeconds, segments = CREDITS_TO_THE_END) {
         upNext.isOpen = true;
         upNext.clicks = 0;
         countdown.textContent = COUNTDOWN_OF_JELLYFIN;
+        heading.before = 'Next episode in ';
+        page.activeElement = startButton;
         upNext.check();
         await settle();
     };
@@ -163,8 +173,42 @@ test('credits with something after them can be skipped', async () => {
     upNext.play(14);
     assert.equal(upNext.clicks, 0, 'the rest plays to its end');
 
+    await upNext.reopen();
+    upNext.video.currentTime = 1430;
+    upNext.check();
+    assert.equal(upNext.isOpen, false, 'the dialog does not cover the scene');
+    assert.equal(upNext.clicks, 0);
+
     const upNextWithoutScene = loadUpNext(10, [{ Type: 'Outro', start: 50, end: 1439 }]);
     await upNextWithoutScene.reopen();
     upNextWithoutScene.play(1);
     assert.equal(upNextWithoutScene.skipButton, undefined);
+});
+
+test('the countdown can skip the credits instead of starting the next episode', async () => {
+    const upNext = loadUpNext(10, CREDITS_TO_THE_END, 'skipCredits');
+
+    await upNext.reopen();
+    upNext.play(1);
+    assert.equal(upNext.heading.textContent, 'Abspann wird übersprungen in 9');
+    assert.equal(upNext.page.activeElement, upNext.skipButton);
+    upNext.page.activeElement = upNext.startButton;
+    upNext.play(8);
+    assert.equal(upNext.page.activeElement, upNext.startButton, 'the focus is moved only once');
+    upNext.play(1);
+    assert.equal(upNext.video.currentTime, 1425);
+    assert.equal(upNext.clicks, 0);
+
+    const upNextWithoutScene = loadUpNext(10, [{ Type: 'Outro', start: 50, end: 1439 }], 'skipCredits');
+    await upNextWithoutScene.reopen();
+    upNextWithoutScene.play(9);
+    assert.equal(upNextWithoutScene.heading.textContent, 'Next episode in 1');
+    upNextWithoutScene.play(1);
+    assert.equal(upNextWithoutScene.clicks, 1, 'nothing to show after the credits');
+
+    const upNextAsBefore = loadUpNext(10);
+    await upNextAsBefore.reopen();
+    upNextAsBefore.play(1);
+    assert.equal(upNextAsBefore.heading.textContent, 'Next episode in 9');
+    assert.equal(upNextAsBefore.page.activeElement, upNextAsBefore.startButton);
 });

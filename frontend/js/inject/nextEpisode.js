@@ -5,8 +5,8 @@
  */
 
 /*
- * Option: start the next episode after a fixed number of seconds instead of
- * waiting for the end of the credits. "Hide" still cancels it, and nothing
+ * Option: start the next episode, or skip only the credits, after a fixed
+ * number of seconds instead of waiting for the end of the credits. "Hide" still cancels it, and nothing
  * happens if automatic play is off in the Jellyfin settings.
  *
  * Only during credits that last until the end. An episode without credits, or
@@ -30,8 +30,11 @@
     var SEGMENTS_URL = /\/MediaSegments\/([^/?]+)(\?|$)/i;
 
     var isGerman = /^de/i.test(navigator.language || '');
+    var SKIP_CREDITS = isGerman ? 'Abspann überspringen' : 'Skip credits';
+    var SKIPPING_CREDITS = isGerman ? 'Abspann wird übersprungen in ' : 'Skipping credits in ';
     var dialog = null;
     var dialogObserver = null;
+    var isFocusMoved = false;
     var playedSeconds = 0; // since the dialog opened or since a jump
     var lastPosition = 0;
     var credits = []; // of the episode that plays
@@ -94,17 +97,55 @@
         })[0];
     }
 
+    function hasSceneAfter(segment, video) {
+        return segment.end <= video.duration - MIN_SCENE_SECONDS;
+    }
+
+    function isInLastScene(video) {
+        return credits.some(function (segment) {
+            return segment.end >= video.duration - AFTER_CREDITS_SECONDS
+                && hasSceneAfter(segment, video) && video.currentTime > segment.end;
+        });
+    }
+
     function addSkipCreditsButton(video, creditsEnd) {
         var hideButton = dialog.querySelector('.btnHide');
-        var label = isGerman ? 'Abspann überspringen' : 'Skip credits';
 
         if (!hideButton || dialog.querySelector('.btnSkipCredits')) return;
         hideButton.insertAdjacentHTML('beforebegin', '<button type="button" is="emby-button"'
-            + ' class="raised raised-mini btnSkipCredits upNextDialog-button">' + label + '</button>');
+            + ' class="raised raised-mini btnSkipCredits upNextDialog-button">' + SKIP_CREDITS + '</button>');
         dialog.querySelector('.btnSkipCredits').addEventListener('click', function () {
             hideButton.click();
             video.currentTime = creditsEnd;
         });
+    }
+
+    // The button that is pressed when the countdown ends
+    function automaticButton() {
+        var skipButton = window.AppSettings.countdownAction === 'skipCredits' && dialog.querySelector('.btnSkipCredits');
+
+        return skipButton || dialog.querySelector('.btnStartNow');
+    }
+
+    // jellyfin-web writes this heading again and again.
+    function showSkipHeading() {
+        var heading = dialog.querySelector('.upNextDialog-nextVideoText');
+        var countdown = countdownText();
+
+        if (!heading || !countdown || heading.textContent.indexOf(SKIPPING_CREDITS) === 0) return;
+        heading.innerHTML = SKIPPING_CREDITS + countdown.outerHTML;
+    }
+
+    // jellyfin-web puts the focus on its own button shortly after opening.
+    function moveFocusOnce(button) {
+        if (isFocusMoved || document.activeElement !== dialog.querySelector('.btnStartNow')) return;
+        isFocusMoved = true;
+        button.focus();
+    }
+
+    function showCountdown() {
+        if (automaticButton() === dialog.querySelector('.btnSkipCredits')) showSkipHeading();
+        showRemaining();
     }
 
     function loadCredits(video) {
@@ -131,10 +172,11 @@
     function watchDialog(visibleDialog, video) {
         unwatchDialog();
         dialog = visibleDialog;
+        isFocusMoved = false;
         playedSeconds = 0;
         lastPosition = video.currentTime;
         loadCredits(video);
-        dialogObserver = new MutationObserver(function () { if (findLastCredits(video)) showRemaining(); });
+        dialogObserver = new MutationObserver(function () { if (findLastCredits(video)) showCountdown(); });
         dialogObserver.observe(dialog, { childList: true, subtree: true });
     }
 
@@ -147,8 +189,8 @@
         playedSeconds = isJump ? 0 : playedSeconds + step;
     }
 
-    function startNextEpisode() {
-        var button = dialog.querySelector('.btnStartNow');
+    function pressAutomaticButton() {
+        var button = automaticButton();
 
         unwatchDialog();
         if (button) button.click();
@@ -164,16 +206,22 @@
             return;
         }
         if (visibleDialog !== dialog) watchDialog(visibleDialog, video);
+        if (isInLastScene(video)) {
+            // Do not cover the scene. The next episode starts after it anyway.
+            dialog.querySelector('.btnHide').click();
+            return;
+        }
         lastCredits = findLastCredits(video);
         if (!lastCredits) {
             playedSeconds = 0;
             lastPosition = video.currentTime;
             return;
         }
-        if (lastCredits.end <= video.duration - MIN_SCENE_SECONDS) addSkipCreditsButton(video, lastCredits.end);
+        if (hasSceneAfter(lastCredits, video)) addSkipCreditsButton(video, lastCredits.end);
         countPlayedTime(video);
         if (!countdownText() || video.paused) return;
-        showRemaining();
-        if (remainingSeconds() === 0) startNextEpisode();
+        moveFocusOnce(automaticButton());
+        showCountdown();
+        if (remainingSeconds() === 0) pressAutomaticButton();
     }, CHECK_INTERVAL_MS);
 })();

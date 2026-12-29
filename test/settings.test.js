@@ -46,7 +46,7 @@ test('defaults, broken values and the sound bar', () => {
     const resolveSoundBar = (stored) => loadSettings(stored).appSettings.resolve({});
 
     assert.deepEqual(plain(loadSettings().appSettings.resolve({ ddrSize: '4G' })), {
-        lightImages: false, plainSubtitles: false, nextEpisodeSeconds: 0, resumePlaylists: false, remoteVolume: true, arcMax: 0, arcFull: 0
+        lightImages: false, plainSubtitles: false, nextEpisodeSeconds: 0, countdownAction: 'nextEpisode', resumePlaylists: false, remoteVolume: true, arcMax: 0, arcFull: 0
     });
     assert.equal(loadSettings({ nextEpisodeSeconds: 'x' }).appSettings.load().nextEpisodeSeconds, 0);
     assert.equal(resolveSoundBar({ arcMax: 32 }).arcFull, 32);

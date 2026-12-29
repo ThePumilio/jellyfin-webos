@@ -54,6 +54,15 @@ var settingsPanel = (function () {
         help: inLanguage('Only during credits that last until the end. Other episodes play completely.',
             'Nur während eines Abspanns, der bis zum Ende geht. Andere Folgen laufen ganz durch.')
     }, {
+        name: 'countdownAction',
+        choices: [
+            { value: 'nextEpisode', text: inLanguage('Start the next episode', 'Nächste Folge starten') },
+            { value: 'skipCredits', text: inLanguage('Skip credits', 'Abspann überspringen') }
+        ],
+        title: inLanguage('After the countdown', 'Nach dem Countdown'),
+        help: inLanguage('Skipping needs a short scene after the credits. Otherwise the next episode starts.',
+            'Überspringen gilt nur, wenn nach dem Abspann noch eine kurze Szene kommt. Sonst startet die nächste Folge.')
+    }, {
         name: 'resumePlaylists',
         choices: ON_OFF,
         title: inLanguage('Continue playlists', 'Playlists fortsetzen'),
