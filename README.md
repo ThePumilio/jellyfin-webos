@@ -13,7 +13,7 @@ Fixed for every TV:
 
 - The TV signs in as this app, not as "Jellyfin Web" with a second device id.
 - The TV stays in the cast menu of the phone after a restart of the server.
-- Long playlists sent from a phone play completely and in the order of the playlist.
+- Long playlists play completely and in the order of the playlist, sent from a phone or started on the TV.
 
 Problems on LG TVs this fork helps with:
 
@@ -21,7 +21,7 @@ Problems on LG TVs this fork helps with:
 - Scrolling through the library is slow or stutters on an older or cheaper LG TV.
 - The TV is missing in the cast menu ("Play on") after a restart of the Jellyfin server.
 - The volume control in the Jellyfin phone app does nothing on the TV or on a sound bar connected with ARC.
-- A long playlist sent from a phone stops early, does not start or plays in the wrong order.
+- A long playlist stops after 300 items, or one sent from a phone does not start or plays in the wrong order.
 
 Tested on an LG UM7100 with webOS 4.10 and Jellyfin 12.4.
 
@@ -33,7 +33,7 @@ Options, in Jellyfin under "Client Settings" in the user menu or on the start pa
 | Styled subtitles as plain text | Automatic | ASS/SSA subtitles without fonts, drawings and animations. Signs are shown at their place in the picture, with about their original size and, if they are easy to read, their original colors. If that is not possible, for example if there are too many, they are shown above the spoken text. Texts at the same time are shown together. Their renderer can use up the memory of a small TV, which then restarts the app. |
 | Start the next episode after | As Jellyfin | 5 to 30 seconds instead of the end of the credits. The countdown starts with the credits. If a short scene follows them, a third button skips only the credits. Without credits, or with a long scene after them, the episode plays to its end. |
 | After the countdown | Start the next episode | Or skip only the credits, if a short scene follows them. Leave the action for credits in the Jellyfin settings at "Ask to skip", otherwise Jellyfin itself skips that scene. |
-| Continue playlists | Off | A playlist started from a phone continues with the first item you have not watched. Shuffled playlists and a chosen item start as sent. |
+| Continue playlists | Off | A playlist continues with the first item you have not watched, started from a phone or with the play button on the TV. Shuffled playlists and a chosen item start as sent. |
 | Phone controls the TV volume | On | Volume commands from another Jellyfin app change the TV or the sound bar. Turn it off if the sound becomes too quiet. |
 | Sound bar (ARC): highest level | Unknown | Number of volume levels of the sound bar. While unknown, a phone changes the volume only in small steps. |
 | Sound bar (ARC): level shown as 100 % | Unknown | Highest level a phone can set. Needs the highest level above. |

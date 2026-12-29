@@ -74,22 +74,48 @@ function createServer() {
             if (server.isDown) throw new Error('offline');
             return { Items: server.playlists.map((items, i) => ({ Id: i, ChildCount: items.length })) };
         },
-        getJSON: async (url) => ({ Items: server.playlists[Number(url.split('/')[1])] })
+        getJSON: async (url) => {
+            if (server.isDown) throw new Error('offline');
+            return { Items: server.playlists[Number(url.split('/')[1])] };
+        }
     };
     return server;
 }
 
-// A TV page with both scripts, fresh for every test
+// The play button on the page of the first playlist
+function createPlayButton() {
+    const button = { clicksLeftToWeb: 0 };
+
+    button.closest = () => button;
+    button.click = () => {
+        let isStopped = false;
+
+        button.handle({
+            target: button,
+            preventDefault() {},
+            stopImmediatePropagation() { isStopped = true; }
+        });
+        if (!isStopped) button.clicksLeftToWeb++;
+    };
+    return button;
+}
+
+// A TV page with these scripts, fresh for every test
 function createPlayer(AppSettings) {
     const webQueue = createWebQueue();
     const timers = createTimers();
     const server = createServer();
+    const playButton = createPlayButton();
     let video = {};
-    const page = run(['inject/controlSocket.js', 'inject/playQueue.js'], {
+    const page = run(['inject/controlSocket.js', 'inject/playQueue.js', 'inject/playlistButton.js'], {
         AppSettings,
         WebSocket: FakeSocket,
         MessageEvent,
-        document: { querySelector: () => video },
+        location: { hash: '#/details?id=0&serverId=s' },
+        document: {
+            querySelector: (selector) => (selector === '[data-playlistid="0"]' ? server.playlists[0] : video),
+            addEventListener: (type, handle) => { playButton.handle = handle; }
+        },
         setTimeout: timers.set,
         clearTimeout: timers.clear,
         ApiClient: server.apiClient
@@ -98,13 +124,22 @@ function createPlayer(AppSettings) {
 
     socket.addEventListener('message', webQueue.receive);
 
-    async function sendFromPhone(numbers, PlayCommand, StartIndex) {
+    // Looking up the playlist takes more than one turn.
+    async function settleLookup() {
+        await settle();
+        await settle();
+    }
+
+    async function sendFromPhone(numbers, PlayCommand, StartIndex, StartPositionTicks) {
         socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
-            MessageType: 'Play', Data: { ItemIds: numbers.map(itemId), PlayCommand, StartIndex }
+            MessageType: 'Play', Data: { ItemIds: numbers.map(itemId), PlayCommand, StartIndex, StartPositionTicks }
         }) }));
-        // Looking up the playlist takes more than one turn.
-        await settle();
-        await settle();
+        await settleLookup();
+    }
+
+    async function pressPlay() {
+        playButton.click();
+        await settleLookup();
     }
 
     function startItem(index) {
@@ -127,7 +162,9 @@ function createPlayer(AppSettings) {
     return {
         webQueue,
         server,
+        playButton,
         sendFromPhone,
+        pressPlay,
         startItem,
         playToEnd,
         queuedNumbers: () => webQueue.items.map((item) => itemNumber(item.Id)),
@@ -301,4 +338,45 @@ test('a long playlist continues behind the first batch', async () => {
     }))];
     await player.sendFromPhone(range(0, 400), 'PlayNow');
     assert.deepEqual(player.playToEnd(), range(321, 400));
+});
+
+test('a list that is no playlist keeps the position it was sent with', async () => {
+    const player = createPlayerWithPlaylists({ resumePlaylists: true });
+
+    await player.sendFromPhone([4000, 4001], 'PlayNow', 0, 900);
+    assert.deepEqual(player.webQueue.startedWith, { item: 4000, positionTicks: 900 });
+});
+
+test('the play button on the TV starts a long playlist completely', async () => {
+    const createLongPlaylist = (settings) => {
+        const player = createPlayer(settings);
+
+        player.server.playlists = [range(0, 400).map((number) => ({
+            Id: itemId(number), UserData: { Played: number < 320, PlaybackPositionTicks: number === 320 ? 700 : 0 }
+        }))];
+        return player;
+    };
+    const resumed = createLongPlaylist({ resumePlaylists: true });
+    const fromStart = createLongPlaylist({});
+
+    await resumed.pressPlay();
+    assert.deepEqual(resumed.webQueue.startedWith, { item: 320, positionTicks: 700 });
+    assert.deepEqual(resumed.playToEnd(), range(320, 400));
+    assert.equal(resumed.playButton.clicksLeftToWeb, 0);
+
+    await fromStart.pressPlay();
+    assert.deepEqual(fromStart.playToEnd(), range(0, 400), 'option off');
+});
+
+test('jellyfin-web handles the play button if there is no playlist to start', async () => {
+    const offline = createPlayerWithPlaylists({ resumePlaylists: true });
+    const onOtherPage = createPlayer({ resumePlaylists: true });
+
+    offline.server.isDown = true;
+    await offline.pressPlay();
+    await onOtherPage.pressPlay();
+    for (const player of [offline, onOtherPage]) {
+        assert.equal(player.playButton.clicksLeftToWeb, 1);
+        assert.equal(player.webQueue.startedWith, null);
+    }
 });

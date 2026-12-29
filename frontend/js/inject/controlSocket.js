@@ -13,6 +13,7 @@
 
     var NativeWebSocket = window.WebSocket;
     var handlers = [];
+    var latestSocket = null;
 
     function parseMessage(text) {
         try {
@@ -34,13 +35,15 @@
                 message = parseMessage(event.data);
                 if (message && message.MessageType === messageType && message.Data) handle(message, event);
             });
-        }
+        },
+        getSocket: function () { return latestSocket; }
     };
 
     function PatchedWebSocket(url, protocols) {
         var socket = protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols);
 
         if (/\/socket\?/.test(url)) {
+            latestSocket = socket;
             handlers.forEach(function (handler) { socket.addEventListener('message', handler); });
         }
         return socket;

@@ -66,8 +66,8 @@ var settingsPanel = (function () {
         name: 'resumePlaylists',
         choices: ON_OFF,
         title: inLanguage('Continue playlists', 'Playlists fortsetzen'),
-        help: inLanguage('A playlist started from a phone continues with the first item you have not watched.',
-            'Eine vom Handy gestartete Playlist geht mit dem ersten Titel weiter, den du noch nicht gesehen hast.')
+        help: inLanguage('A playlist continues with the first item you have not watched, started from a phone or on the TV.',
+            'Eine Playlist geht mit dem ersten Titel weiter, den du noch nicht gesehen hast, ob vom Handy oder am Fernseher gestartet.')
     }, {
         name: 'remoteVolume',
         choices: ON_OFF,

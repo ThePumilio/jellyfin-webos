@@ -5,7 +5,7 @@
  */
 
 /*
- * Long playlists started from a phone.
+ * Long playlists started from a phone or with the play button on the TV.
  *
  * The phone sends a whole playlist in one Play command, but jellyfin-web loads
  * at most 300 items of it and fails when the chosen one comes later. Start
@@ -34,6 +34,10 @@
     // jellyfin-web may keep the element after a stop, but without a source.
     function isPlaying() {
         return !!document.querySelector('video[src], audio[src]');
+    }
+
+    function toIds(items) {
+        return items.map(function (item) { return item.Id; });
     }
 
     function forgetWaiting() {
@@ -71,7 +75,7 @@
     // waitingIds and is sent once more at the next item.
     function refillQueue(socket, playback) {
         var queue = (playback && playback.NowPlayingQueue) || [];
-        var queuedIds = queue.map(function (item) { return item.Id; });
+        var queuedIds = toIds(queue);
 
         if (!waitingIds.length || !queue.length) return;
         confirmArrival(queuedIds);
@@ -142,18 +146,20 @@
         return firstIds.slice().sort().join() === secondIds.slice().sort().join();
     }
 
-    // Items in the order of the first playlist with exactly these, null if there is none
-    function findOrder(playlists, itemIds) {
+    function loadPlaylist(playlistId) {
         var client = window.ApiClient;
 
-        if (!playlists.length) return null;
-        return client.getJSON(client.getUrl('Playlists/' + playlists[0].Id + '/Items', {
+        return client.getJSON(client.getUrl('Playlists/' + playlistId + '/Items', {
             UserId: client.getCurrentUserId(), Fields: 'SortName', EnableImages: false
-        })).then(function (result) {
-            var playlistIds = result.Items.map(function (item) { return item.Id; });
+        })).then(function (result) { return result.Items; });
+    }
 
-            if (!haveSameItems(playlistIds, itemIds)) return findOrder(playlists.slice(1), itemIds);
-            return isSortedByName(itemIds, result.Items) ? result.Items : null;
+    // Items in the order of the first playlist with exactly these, null if there is none
+    function findOrder(playlists, itemIds) {
+        if (!playlists.length) return null;
+        return loadPlaylist(playlists[0].Id).then(function (playlistItems) {
+            if (!haveSameItems(toIds(playlistItems), itemIds)) return findOrder(playlists.slice(1), itemIds);
+            return isSortedByName(itemIds, playlistItems) ? playlistItems : null;
         });
     }
 
@@ -179,14 +185,15 @@
         return { index: 0, positionTicks: 0 };
     }
 
-    // The server sorts a playlist by name before it sends the Play command
-    // (TranslateItemForPlayback, 12.4), so films end up behind all episodes.
-    function startInPlaylistOrder(socket, message) {
+    // Returns the function that starts the message with the items of a playlist,
+    // or as it is without them. Until then other commands may add items.
+    function prepareStart(socket, message) {
         var ownStart = { nextIds: [], lastIds: [] };
 
-        function start(playlistItems) {
+        pendingStart = ownStart;
+        return function (playlistItems) {
             var command = message.Data;
-            var itemIds = playlistItems ? playlistItems.map(function (item) { return item.Id; }) : command.ItemIds;
+            var itemIds = playlistItems ? toIds(playlistItems) : command.ItemIds;
             var resumePoint = { index: 0, positionTicks: 0 };
 
             if (pendingStart !== ownStart) return; // started already or replaced
@@ -200,13 +207,35 @@
                 .concat(ownStart.nextIds, itemIds.slice(resumePoint.index + 1), ownStart.lastIds);
             forgetWaiting();
             startFirstBatch(socket, message);
-        }
+        };
+    }
 
-        pendingStart = ownStart;
+    // The server sorts a playlist by name before it sends the Play command
+    // (TranslateItemForPlayback, 12.4), so films end up behind all episodes.
+    function startInPlaylistOrder(socket, message) {
+        var start = prepareStart(socket, message);
+
         setTimeout(start, PLAYLIST_LOOKUP_LIMIT_MS);
         findPlaylistOrder(message.Data.ItemIds).then(start, function (error) {
             console.log('Order of the playlist not found: ' + error);
             start();
+        });
+    }
+
+    // For the play button on the TV. Rejected if nothing was started.
+    function startPlaylist(playlistId) {
+        var socket = window.AppControlSocket.getSocket();
+        var start, ownStart;
+
+        if (!socket) return Promise.reject(new Error('not connected'));
+        start = prepareStart(socket, { MessageType: 'Play', Data: { PlayCommand: 'PlayNow' } });
+        ownStart = pendingStart;
+        return loadPlaylist(playlistId).then(function (playlistItems) {
+            if (!playlistItems.length) throw new Error('empty');
+            start(playlistItems);
+        }).catch(function (error) {
+            if (pendingStart === ownStart) pendingStart = null;
+            throw error;
         });
     }
 
@@ -248,6 +277,8 @@
         event.stopImmediatePropagation();
         startFirstBatch(event.target, message);
     }
+
+    window.AppPlayQueue = { startPlaylist: startPlaylist };
 
     window.AppControlSocket.onMessage('Play', function (message, event) {
         if (isOwnMessage || !message.Data.ItemIds) return;
