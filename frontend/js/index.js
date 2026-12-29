@@ -452,6 +452,7 @@ function getTextToInject(success, failure) {
     var urls = [
         'js/webOS.js',
         'js/inject/controlSocket.js',
+        'js/inject/capabilities.js',
         'css/webOS.css'
     ];
 
