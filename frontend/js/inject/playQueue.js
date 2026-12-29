@@ -1,0 +1,246 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+
+/*
+ * Long playlists started from a phone.
+ *
+ * The phone sends a whole playlist in one Play command, but jellyfin-web loads
+ * at most 300 items of it and fails when the chosen one comes later. Start
+ * with one batch from the chosen item on and add the next batch when only a
+ * few items are left.
+ */
+(function () {
+    'use strict';
+
+    var BATCH_SIZE = 50;
+    var REFILL_WHEN_LEFT = 3;
+    var REFILL_DELAY_MS = 5000;           // let the new item start first
+    var PLAYLIST_LOOKUP_LIMIT_MS = 8000;
+
+    var waitingIds = [];       // not in the queue of jellyfin-web yet
+    var lastQueuedId = null;
+    var unconfirmedIds = null; // sent, but not seen in the queue yet
+    var refillTimer = null;
+    var isOwnMessage = false;
+    var pendingStart = null;   // the playlist whose order is still looked up, with items added meanwhile
+
+    function lastOf(list) {
+        return list[list.length - 1];
+    }
+
+    // jellyfin-web may keep the element after a stop, but without a source.
+    function isPlaying() {
+        return !!document.querySelector('video[src], audio[src]');
+    }
+
+    function forgetWaiting() {
+        waitingIds = [];
+        lastQueuedId = null;
+        unconfirmedIds = null;
+        clearTimeout(refillTimer);
+        refillTimer = null;
+    }
+
+    function passOn(socket, message) {
+        isOwnMessage = true;
+        try {
+            socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+        } finally {
+            isOwnMessage = false;
+        }
+    }
+
+    function confirmArrival(queuedIds) {
+        if (!unconfirmedIds || queuedIds.indexOf(lastOf(unconfirmedIds)) === -1) return;
+        waitingIds = waitingIds.slice(unconfirmedIds.length);
+        lastQueuedId = lastOf(unconfirmedIds);
+        unconfirmedIds = null;
+    }
+
+    function countLeft(queue, playlistItemId) {
+        for (var i = 0; i < queue.length; i++) {
+            if (queue[i].PlaylistItemId === playlistItemId) return queue.length - 1 - i;
+        }
+        return Infinity;
+    }
+
+    // Runs at the start of every item. A batch that did not arrive is still in
+    // waitingIds and is sent once more at the next item.
+    function refillQueue(socket, playback) {
+        var queue = (playback && playback.NowPlayingQueue) || [];
+        var queuedIds = queue.map(function (item) { return item.Id; });
+
+        if (!waitingIds.length || !queue.length) return;
+        confirmArrival(queuedIds);
+        if (queuedIds.indexOf(lastQueuedId) === -1) {
+            forgetWaiting(); // something else plays now
+            return;
+        }
+        if (!waitingIds.length || refillTimer) return;
+        if (countLeft(queue, playback.PlaylistItemId) > REFILL_WHEN_LEFT) return;
+
+        refillTimer = setTimeout(function () {
+            refillTimer = null;
+            unconfirmedIds = waitingIds.slice(0, BATCH_SIZE);
+            passOn(socket, { MessageType: 'Play', Data: { ItemIds: unconfirmedIds, PlayCommand: 'PlayLast' } });
+        }, REFILL_DELAY_MS);
+    }
+
+    function watchPlayback(socket) {
+        var client = window.ApiClient;
+        var reportPlaybackStart = client && client.reportPlaybackStart;
+
+        if (!reportPlaybackStart) return;
+        if (!client.onPlaybackStart) {
+            client.reportPlaybackStart = function (playback) {
+                try {
+                    client.onPlaybackStart(playback);
+                } catch (error) {
+                    console.log('Queue refill failed: ' + error);
+                }
+                return reportPlaybackStart.apply(client, arguments);
+            };
+        }
+        client.onPlaybackStart = function (playback) { refillQueue(socket, playback); };
+    }
+
+    function startFirstBatch(socket, message) {
+        var command = message.Data;
+        var itemIds = command.ItemIds;
+
+        if (itemIds.length > BATCH_SIZE) {
+            if (command.StartIndex > 0 && command.StartIndex < itemIds.length) {
+                itemIds = itemIds.slice(command.StartIndex);
+            }
+            command.StartIndex = 0;
+            command.ItemIds = itemIds.slice(0, BATCH_SIZE);
+            waitingIds = itemIds.slice(BATCH_SIZE);
+            lastQueuedId = lastOf(command.ItemIds);
+            watchPlayback(socket);
+        }
+        passOn(socket, message);
+    }
+
+    // A shuffled playlist must stay shuffled.
+    function isSortedByName(itemIds, playlistItems) {
+        var names = {};
+        var ascendingPairs = 0;
+
+        playlistItems.forEach(function (item) {
+            names[item.Id] = String(item.SortName || item.Name).toLowerCase();
+        });
+        for (var i = 1; i < itemIds.length; i++) {
+            if (names[itemIds[i - 1]] <= names[itemIds[i]]) ascendingPairs++;
+        }
+        return ascendingPairs >= 0.9 * (itemIds.length - 1);
+    }
+
+    function haveSameItems(firstIds, secondIds) {
+        return firstIds.slice().sort().join() === secondIds.slice().sort().join();
+    }
+
+    // Order of the first playlist with exactly these items, null if there is none
+    function findOrder(playlists, itemIds) {
+        var client = window.ApiClient;
+
+        if (!playlists.length) return null;
+        return client.getJSON(client.getUrl('Playlists/' + playlists[0].Id + '/Items', {
+            UserId: client.getCurrentUserId(), Fields: 'SortName', EnableImages: false, EnableUserData: false
+        })).then(function (result) {
+            var playlistIds = result.Items.map(function (item) { return item.Id; });
+
+            if (!haveSameItems(playlistIds, itemIds)) return findOrder(playlists.slice(1), itemIds);
+            return isSortedByName(itemIds, result.Items) ? playlistIds : null;
+        });
+    }
+
+    function findPlaylistOrder(itemIds) {
+        return window.ApiClient.getItems(window.ApiClient.getCurrentUserId(), {
+            IncludeItemTypes: 'Playlist', Recursive: true, Fields: 'ChildCount', EnableImages: false
+        }).then(function (result) {
+            return findOrder(result.Items.filter(function (playlist) {
+                return playlist.ChildCount === itemIds.length;
+            }), itemIds);
+        });
+    }
+
+    // The server sorts a playlist by name before it sends the Play command
+    // (TranslateItemForPlayback, 12.4), so films end up behind all episodes.
+    function startInPlaylistOrder(socket, message) {
+        var ownStart = { nextIds: [], lastIds: [] };
+
+        function start(orderedIds) {
+            var itemIds = orderedIds || message.Data.ItemIds;
+
+            if (pendingStart !== ownStart) return; // started already or replaced
+            pendingStart = null;
+            message.Data.ItemIds = itemIds.slice(0, 1).concat(ownStart.nextIds, itemIds.slice(1), ownStart.lastIds);
+            forgetWaiting();
+            startFirstBatch(socket, message);
+        }
+
+        pendingStart = ownStart;
+        setTimeout(start, PLAYLIST_LOOKUP_LIMIT_MS);
+        findPlaylistOrder(message.Data.ItemIds).then(start, function (error) {
+            console.log('Order of the playlist not found: ' + error);
+            start();
+        });
+    }
+
+    // jellyfin-web cannot add to a queue that is not playing yet.
+    function addToPendingStart(message, event) {
+        var command = message.Data;
+
+        event.stopImmediatePropagation();
+        if (command.PlayCommand === 'PlayNext') pendingStart.nextIds = command.ItemIds.concat(pendingStart.nextIds);
+        else pendingStart.lastIds = pendingStart.lastIds.concat(command.ItemIds);
+    }
+
+    function addToQueue(message, event) {
+        var itemIds = message.Data.ItemIds;
+
+        // Stopped on the TV: the rest of the old playlist is not wanted.
+        if (waitingIds.length && !isPlaying()) forgetWaiting();
+        if (waitingIds.length) {
+            waitingIds = waitingIds.concat(itemIds);
+            event.stopImmediatePropagation();
+        } else if (itemIds.length > BATCH_SIZE) {
+            event.stopImmediatePropagation();
+            startFirstBatch(event.target, message);
+        }
+    }
+
+    function replaceQueue(message, event) {
+        var command = message.Data;
+        var isWholeList = command.PlayCommand === 'PlayNow' && command.ItemIds.length > 1 && !(command.StartIndex > 0);
+
+        pendingStart = null;
+        if (isWholeList && window.ApiClient) {
+            event.stopImmediatePropagation();
+            startInPlaylistOrder(event.target, message);
+            return;
+        }
+        forgetWaiting();
+        if (command.ItemIds.length <= BATCH_SIZE) return;
+        event.stopImmediatePropagation();
+        startFirstBatch(event.target, message);
+    }
+
+    window.AppControlSocket.onMessage('Play', function (message, event) {
+        if (isOwnMessage || !message.Data.ItemIds) return;
+
+        switch (message.Data.PlayCommand) {
+            case 'PlayNext':
+                if (pendingStart) addToPendingStart(message, event);
+                break; // jellyfin-web handles it, the waiting items follow later
+            case 'PlayLast':
+                if (pendingStart) addToPendingStart(message, event); else addToQueue(message, event);
+                break;
+            default:
+                replaceQueue(message, event);
+        }
+    });
+})();

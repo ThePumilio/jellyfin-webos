@@ -1,0 +1,269 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { run, settle, range, FakeSocket } = require('./helper');
+
+const PLAYLIST_LOOKUP_LIMIT_MS = 8000;
+
+const itemId = (number) => 'i' + number;
+const itemNumber = (id) => Number(id.slice(1));
+
+// The queue of jellyfin-web, which takes the Play commands of the socket
+function createWebQueue() {
+    const webQueue = { items: [], largestBatch: 0, refillsToDrop: 0 };
+    let entryCount = 0;
+    const toEntries = (numbers) => numbers.map((number) => ({ Id: itemId(number), PlaylistItemId: 'p' + entryCount++ }));
+
+    webQueue.replace = (numbers) => { webQueue.items = toEntries(numbers); };
+    webQueue.append = (numbers) => { webQueue.items.push(...toEntries(numbers)); };
+    webQueue.receive = (event) => {
+        const command = JSON.parse(event.data).Data;
+        const numbers = command.ItemIds.map(itemNumber);
+
+        webQueue.largestBatch = Math.max(webQueue.largestBatch, numbers.length);
+        if (command.PlayCommand === 'PlayNow') {
+            webQueue.replace(numbers);
+        } else if (command.PlayCommand === 'PlayNext') {
+            webQueue.items.splice(1, 0, ...toEntries(numbers));
+        } else if (webQueue.refillsToDrop) {
+            webQueue.refillsToDrop--;
+        } else {
+            webQueue.append(numbers);
+        }
+    };
+    return webQueue;
+}
+
+// Timers that only run when the test says so
+function createTimers() {
+    const pending = new Map();
+    let lastTimerId = 0;
+
+    return {
+        set(callback, milliseconds) {
+            // The limit for the playlist lookup never expires here.
+            if (milliseconds === PLAYLIST_LOOKUP_LIMIT_MS) return 0;
+            pending.set(++lastTimerId, callback);
+            return lastTimerId;
+        },
+        clear(timerId) { pending.delete(timerId); },
+        runPending() {
+            const due = [...pending.values()];
+
+            pending.clear();
+            due.forEach((callback) => callback());
+        }
+    };
+}
+
+// The part of the server that knows the playlists
+function createServer() {
+    const server = { playlists: [], isDown: false };
+
+    server.apiClient = {
+        reportPlaybackStart: () => 'reported',
+        getCurrentUserId: () => 'u',
+        getUrl: (url) => url,
+        getItems: async () => {
+            if (server.isDown) throw new Error('offline');
+            return { Items: server.playlists.map((items, i) => ({ Id: i, ChildCount: items.length })) };
+        },
+        getJSON: async (url) => ({ Items: server.playlists[Number(url.split('/')[1])] })
+    };
+    return server;
+}
+
+// A TV page with both scripts, fresh for every test
+function createPlayer() {
+    const webQueue = createWebQueue();
+    const timers = createTimers();
+    const server = createServer();
+    let video = {};
+    const page = run(['inject/controlSocket.js', 'inject/playQueue.js'], {
+        WebSocket: FakeSocket,
+        MessageEvent,
+        document: { querySelector: () => video },
+        setTimeout: timers.set,
+        clearTimeout: timers.clear,
+        ApiClient: server.apiClient
+    });
+    const socket = new page.WebSocket('wss://s/socket?ApiKey=a');
+
+    socket.addEventListener('message', webQueue.receive);
+
+    async function sendFromPhone(numbers, PlayCommand, StartIndex) {
+        socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+            MessageType: 'Play', Data: { ItemIds: numbers.map(itemId), PlayCommand, StartIndex }
+        }) }));
+        // Looking up the playlist takes more than one turn.
+        await settle();
+        await settle();
+    }
+
+    function startItem(index) {
+        const playback = { PlaylistItemId: webQueue.items[index].PlaylistItemId, NowPlayingQueue: webQueue.items };
+
+        assert.equal(page.ApiClient.reportPlaybackStart(playback), 'reported');
+        timers.runPending();
+    }
+
+    function playToEnd() {
+        const played = [];
+
+        for (let i = 0; i < webQueue.items.length; i++) {
+            startItem(i);
+            played.push(itemNumber(webQueue.items[i].Id));
+        }
+        return played;
+    }
+
+    return {
+        webQueue,
+        server,
+        sendFromPhone,
+        startItem,
+        playToEnd,
+        queuedNumbers: () => webQueue.items.map((item) => itemNumber(item.Id)),
+        stop() {
+            video = null;
+            webQueue.items = [];
+        }
+    };
+}
+
+test('a long playlist arrives completely and in order', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 1110), 'PlayNow');
+    assert.equal(player.webQueue.items.length, 50);
+    assert.deepEqual(player.playToEnd(), range(0, 1110));
+    assert.equal(player.webQueue.largestBatch, 50);
+});
+
+test('a long playlist can start in the middle', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 1110), 'PlayNow', 500);
+    assert.deepEqual(player.playToEnd(), range(500, 1110));
+    assert.equal(player.webQueue.largestBatch, 50);
+});
+
+test('a failed refill is sent again', async () => {
+    const player = createPlayer();
+
+    player.webQueue.refillsToDrop = 2;
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    assert.deepEqual(player.playToEnd(), range(0, 300));
+});
+
+test('a second long playlist is refilled as well', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    await player.sendFromPhone(range(1000, 1300), 'PlayNow');
+    assert.deepEqual(player.playToEnd(), range(1000, 1300));
+});
+
+test('something else started on the phone ends the old playlist', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    for (let i = 0; i < 20; i++) player.startItem(i);
+    await player.sendFromPhone(range(900, 910), 'PlayNow');
+    assert.deepEqual(player.playToEnd(), range(900, 910));
+});
+
+test('something else started on the TV ends the old playlist', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    player.webQueue.replace([7000, 7001]);
+    assert.deepEqual(player.playToEnd(), [7000, 7001]);
+});
+
+test('items added at the end follow the waiting ones', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 120), 'PlayNow');
+    await player.sendFromPhone(range(2000, 2005), 'PlayLast');
+    assert.deepEqual(player.playToEnd(), [...range(0, 120), ...range(2000, 2005)]);
+});
+
+test('items to play next come before the waiting ones', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    player.startItem(0);
+    await player.sendFromPhone(range(3000, 3080), 'PlayNext');
+    assert.deepEqual(player.playToEnd().slice(0, 81), [0, ...range(3000, 3080)]);
+    assert.equal(player.webQueue.items.length, 380);
+    assert.equal(player.webQueue.largestBatch, 80, 'passed on as sent');
+});
+
+test('adding after a stop makes a new queue', async () => {
+    const player = createPlayer();
+
+    await player.sendFromPhone(range(0, 300), 'PlayNow');
+    player.stop();
+    await player.sendFromPhone([4000, 4001], 'PlayLast');
+    assert.deepEqual(player.queuedNumbers(), [4000, 4001]);
+});
+
+// The server sends a playlist sorted by name; this one has a film in between.
+const FILM = 9000;
+const PLAYLIST_WITH_FILM = [0, 1, 2, FILM, 3, 4];
+const SORTED_BY_NAME = [0, 1, 2, 3, 4, FILM];
+
+function createPlayerWithPlaylists() {
+    const player = createPlayer();
+    const toItems = (numbers) => numbers.map((number) => ({
+        Id: itemId(number), SortName: number === FILM ? 'z film' : String(number).padStart(4, '0')
+    }));
+
+    // The first one has the same length, but other items.
+    player.server.playlists = [toItems([5, 6, 7, 8, 9, 10]), toItems(PLAYLIST_WITH_FILM)];
+    return player;
+}
+
+test('a list sorted by name gets the order of its playlist', async () => {
+    const player = createPlayerWithPlaylists();
+
+    await player.sendFromPhone(SORTED_BY_NAME, 'PlayNow');
+    assert.deepEqual(player.queuedNumbers(), PLAYLIST_WITH_FILM);
+});
+
+test('a shuffled playlist stays shuffled', async () => {
+    const player = createPlayerWithPlaylists();
+    const shuffled = [FILM, 3, 0, 4, 2, 1];
+
+    await player.sendFromPhone(shuffled, 'PlayNow');
+    assert.deepEqual(player.queuedNumbers(), shuffled);
+});
+
+test('the list stays as sent when the server does not answer', async () => {
+    const player = createPlayerWithPlaylists();
+
+    player.server.isDown = true;
+    await player.sendFromPhone(SORTED_BY_NAME, 'PlayNow');
+    assert.deepEqual(player.queuedNumbers(), SORTED_BY_NAME);
+});
+
+test('items added while the order is looked up join the list', async () => {
+    const expectedByCommand = {
+        PlayNext: [0, 4000, 1, 2, FILM, 3, 4],
+        PlayLast: [0, 1, 2, FILM, 3, 4, 4000]
+    };
+
+    for (const [playCommand, expected] of Object.entries(expectedByCommand)) {
+        const player = createPlayerWithPlaylists();
+        const start = player.sendFromPhone(SORTED_BY_NAME, 'PlayNow');
+
+        await Promise.all([start, player.sendFromPhone([4000], playCommand)]);
+        assert.deepEqual(player.queuedNumbers(), expected, playCommand);
+    }
+});
