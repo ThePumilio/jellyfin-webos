@@ -6,26 +6,16 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run } = require('./helper');
+const { run, createServerAnswers } = require('./helper');
 
 // Loads the script into a page and returns what its server answers.
 function loadWithServer(isOptionOn) {
-    const server = { status: 200, answer: '' };
+    const server = createServerAnswers();
 
-    class FakeRequest {
-        static get DONE() { return 4; }
-        open(method, url) { this.url = url; }
-        get readyState() { return 4; }
-        get status() { return server.status; }
-        get responseText() { return server.answer; }
-    }
-    run(['inject/plainSubtitles.js'], { XMLHttpRequest: FakeRequest, AppSettings: { plainSubtitles: isOptionOn } });
-    server.request = (url) => {
-        const request = new FakeRequest();
-
-        request.open('POST', url);
-        return request.responseText;
-    };
+    server.page = run(['inject/serverAnswers.js', 'inject/plainSubtitles.js'], {
+        XMLHttpRequest: server.XMLHttpRequest, AppSettings: { plainSubtitles: isOptionOn },
+        fetch: server.fetch, Response: server.Response
+    });
     return server;
 }
 
@@ -60,10 +50,32 @@ test('styled subtitles are requested as text', () => {
         open(method, url) { this.url = url; }
     }
     const nativeOpen = RequestWithOwnText.prototype.open;
-    run(['inject/plainSubtitles.js'], { XMLHttpRequest: RequestWithOwnText, AppSettings: { plainSubtitles: true } });
+    run(['inject/serverAnswers.js', 'inject/plainSubtitles.js'], { XMLHttpRequest: RequestWithOwnText, AppSettings: { plainSubtitles: true } });
     assert.equal(RequestWithOwnText.prototype.open, nativeOpen, 'old browsers are left alone');
 
     const serverWithOptionOff = loadWithServer(false);
     serverWithOptionOff.answer = playbackInfo;
     assert.equal(serverWithOptionOff.request('/Items/1/PlaybackInfo'), playbackInfo, 'option off');
+});
+
+test('drawings and comments do not appear as text', async () => {
+    const box = 'm 0 0 l 0 14 l 26 14 l 26 0 l 0 0';
+    const lines = [
+        `{\\p1\\c&H000000&\\pos(461.24,210.53)}${box}`,
+        `{\\p1}${box}{\\p0}Sign`,
+        '{\\pos(375.6,200.3)}Chelsea joined\nthe group!',
+        'It spins. {ring launcher}'
+    ];
+    const answer = JSON.stringify({ TrackEvents: lines.map((Text) => ({ Text, StartPositionTicks: 1 })) });
+    const server = loadWithServer(true);
+    const load = async (url) => JSON.parse(await (await server.page.fetch(url)).text()).TrackEvents.map(({ Text }) => Text);
+
+    server.answer = JSON.stringify({ MediaSources: [{ MediaStreams: [{
+        Type: 'Subtitle', Codec: 'ass', DeliveryMethod: 'External', DeliveryUrl: '/Videos/1/1/Subtitles/3/0/Stream.ass?ApiKey=a'
+    }] }] });
+    server.request('https://s/Items/1/PlaybackInfo');
+    server.answer = answer;
+    assert.deepEqual(await load('https://s/Videos/1/1/Subtitles/3/0/Stream.js?ApiKey=a'),
+        ['Sign', 'Chelsea joined\nthe group!', 'It spins. ']);
+    assert.deepEqual(await load('https://s/Videos/1/1/Subtitles/4/0/Stream.js?ApiKey=a'), lines, 'another subtitle');
 });

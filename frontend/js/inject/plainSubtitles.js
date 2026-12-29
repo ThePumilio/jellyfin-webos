@@ -15,18 +15,16 @@
 
     var PLAYBACK_INFO_URL = /\/Items\/[^/?]+\/PlaybackInfo(\?|$)/i;
     var STYLED_CODEC = /^(ass|ssa)$/i;
+    var SUBTITLE_URL = /\/Videos\/[^?]+\/Subtitles\/\d+\/(\d+\/)?Stream\.js(\?|$)/i;
+    var STREAM_PATH = /\/Videos\/[^?]+\/Subtitles\/\d+\//i;
+    // \p1 starts a drawing, for example the box behind a sign, and \p0 ends it.
+    var DRAWING = /\{[^}]*\\p[1-9][^}]*\}[\s\S]*?(?=\{[^}]*\\p0[^}]*\}|$)/g;
+    var TAGS_AND_COMMENTS = /\{[^}]*\}/g;
     var STYLED_FILE = /\/Stream\.(ass|ssa)(?=\?|$)/i;
-    var HTTP_OK = 200;
 
-    var nativeOpen, nativeText;
+    var styledStreams = {}; // by path
 
     if (!window.AppSettings || !window.AppSettings.plainSubtitles) return;
-
-    nativeOpen = XMLHttpRequest.prototype.open;
-    nativeText = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
-
-    // Before Chrome 43 this property cannot be replaced.
-    if (!nativeText || !nativeText.get || !nativeText.configurable) return;
 
     function isStyledSubtitle(stream) {
         return stream.Type === 'Subtitle'
@@ -35,37 +33,28 @@
             && STYLED_FILE.test(stream.DeliveryUrl || '');
     }
 
-    // The server converts to the format that the file name asks for.
-    function requestPlainText(playbackJson) {
-        var playback = JSON.parse(playbackJson);
+    function streamPath(url) {
+        return (STREAM_PATH.exec(url) || [''])[0].toLowerCase();
+    }
 
+    // The server converts to the format that the file name asks for.
+    window.AppServerAnswers.onAnswer(PLAYBACK_INFO_URL, function (playback) {
         (playback.MediaSources || []).forEach(function (source) {
             (source.MediaStreams || []).filter(isStyledSubtitle).forEach(function (stream) {
+                styledStreams[streamPath(stream.DeliveryUrl)] = true;
                 stream.Codec = 'vtt';
                 stream.DeliveryUrl = stream.DeliveryUrl.replace(STYLED_FILE, '/Stream.vtt');
             });
         });
-        return JSON.stringify(playback);
-    }
+    });
 
-    function readChangedText() {
-        var original = nativeText.get.call(this);
-
-        if (this.readyState !== XMLHttpRequest.DONE || this.status !== HTTP_OK) return original;
-        try {
-            return requestPlainText(original);
-        } catch (error) {
-            console.log('Subtitles not changed: ' + error);
-            return original;
-        }
-    }
-
-    // jellyfin-web 12 asks for the playback info through axios, which reads
-    // responseText.
-    XMLHttpRequest.prototype.open = function (method, url) {
-        if (PLAYBACK_INFO_URL.test(String(url))) {
-            Object.defineProperty(this, 'responseText', { configurable: true, get: readChangedText });
-        }
-        return nativeOpen.apply(this, arguments);
-    };
+    // The converted text still has the drawings as numbers, and jellyfin-web
+    // shows only one of several lines at the same time.
+    window.AppServerAnswers.onAnswer(SUBTITLE_URL, function (subtitles, url) {
+        if (!styledStreams[streamPath(url)]) return;
+        subtitles.TrackEvents = subtitles.TrackEvents.filter(function (line) {
+            line.Text = line.Text.replace(DRAWING, '').replace(TAGS_AND_COMMENTS, '');
+            return line.Text.trim();
+        });
+    });
 })();
