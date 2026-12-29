@@ -3,9 +3,37 @@
 This is a small wrapper around the web interface provided by the server (https://github.com/jellyfin/jellyfin-web) so most of the development happens there.
 
 
+## About this fork
+
+A fork of [jellyfin/jellyfin-webos](https://github.com/jellyfin/jellyfin-webos), not an official Jellyfin release.
+
+Fixed for every TV:
+
+- The TV signs in as this app, not as "Jellyfin Web" with a second device id.
+- Remote control from a phone works with Jellyfin 12, also after a restart of the server.
+- Long playlists sent from a phone play completely and in the order of the playlist.
+- An update from version 1.2.2 keeps the saved server.
+
+Options, in Jellyfin under "Client Settings" in the user menu or on the start page of the app:
+
+| Option | Default | Use |
+|---|---|---|
+| Lighter images | Automatic | Smaller cover images, no shadows and fades. Faster on small TVs. |
+| Styled subtitles as plain text | Automatic | ASS/SSA subtitles without fonts, colors and positions. Their renderer can use up the memory of a small TV, which then restarts the app. |
+| Start the next episode after | As Jellyfin | 5 to 30 seconds instead of the end of the credits. |
+| Phone controls the TV volume | On | Volume commands from another Jellyfin app change the TV or the sound bar. Turn it off if the sound becomes too quiet. |
+| Sound bar (ARC): highest level | Unknown | Number of volume levels of the sound bar. While unknown, a phone changes the volume only in small steps. |
+| Sound bar (ARC): level shown as 100 % | Unknown | Highest level a phone can set. Needs the highest level above. |
+
+"Automatic" turns an option on if the TV reports less than 2 GB of memory. If the TV reports no size, a browser
+without WebAssembly (before Chrome 57) counts as small.
+
+Tested on a TV of 2019 (webOS 4.10, 1.5 GB) with a sound bar on ARC.
+
+
 ## Download
 
-For all versions:
+The official app, without the changes above:
 <p align="center">
 <a href="https://us.lgappstv.com/main/tvapp/detail?appId=1030579"><img alt="Enjoy on LG Smart TV" src="https://repo.jellyfin.org/releases/other/lg-badge/LG_BADGE_greyborders_135x40.png"/></a>
 <br/>
@@ -69,6 +97,8 @@ Afterwards, the app hands off control to the hosted webUI.
 
 
 ## Testing
+`npm test` runs the automated tests. It needs Node.js 20 or later and no packages.
+
 Testing on a TV requires [registering a LG developer account](https://webostv.developer.lge.com/develop/app-test/preparing-account/) and [setting up the devmode app](https://webostv.developer.lge.com/develop/app-test/using-devmode-app/).
 
 Once you have installed the devmode app on your target TV and logged in with your LG developer account, you need to turn on the `Dev Mode Status` and `Key Server`.
