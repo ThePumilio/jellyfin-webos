@@ -448,7 +448,12 @@ function loadUrl(url, success, failure) {
 function getTextToInject(success, failure) {
     var bundle = {};
 
-    var urls = ['js/webOS.js', 'css/webOS.css'];
+    // The order counts: controlSocket.js before the scripts that use it.
+    var urls = [
+        'js/webOS.js',
+        'js/inject/controlSocket.js',
+        'css/webOS.css'
+    ];
 
     // imitate promises as they're borked in at least WebOS 2
     var looper = function (idx) {
@@ -458,7 +463,7 @@ function getTextToInject(success, failure) {
             var url = urls[idx];
             var ext = url.split('.').pop();
             loadUrl(url, function (data) {
-                bundle[ext] = (bundle[ext] || '') + data;
+                bundle[ext] = (bundle[ext] || '') + data + '\n';
                 looper(idx + 1);
             }, failure);
         }
