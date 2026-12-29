@@ -168,19 +168,6 @@ function navigationInit() {
     }
 }
 
-// Version 1.2.2 and older stored a single server under another name.
-function takeOverOldServer() {
-    var old = storage.get('connected_server');
-    var servers = {};
-
-    if (storage.exists('connected_servers') || !old || typeof old.baseurl !== 'string') return;
-
-    old.Name = old.Name || old.baseurl;
-    old.Address = old.Address || old.baseurl;
-    servers[old.id || 'old'] = old;
-    storage.set('connected_servers', servers);
-}
-
 function Init() {
     appInfo.deviceId = getDeviceId();
 
@@ -193,7 +180,6 @@ function Init() {
     });
 
     navigationInit();
-    takeOverOldServer();
 
     if (storage.exists('connected_servers')) {
         connected_servers = storage.get('connected_servers')

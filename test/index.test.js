@@ -39,37 +39,21 @@ function loadStartPage(saved) {
     return { page, requests, savedServers: () => plain(JSON.parse(saved.connected_servers || 'null')) };
 }
 
-// As version 1.2.2 saved it
-const OLD_SERVER = { baseurl: 'https://tv.example', auto_connect: true, id: 'a', hosturl: 'https://tv.example/web/' };
+const SAVED_SERVERS = {
+    a: { baseurl: 'https://tv.example', auto_connect: true, id: 'a', Name: 'TV', Address: 'https://tv.example' }
+};
 
-test('the server saved by version 1.2.2 is taken over', () => {
-    const { page, requests, savedServers } = loadStartPage({ connected_server: JSON.stringify(OLD_SERVER) });
+test('the saved server connects by itself', () => {
+    const { page, requests } = loadStartPage({ connected_servers: JSON.stringify(SAVED_SERVERS) });
 
     page.Init();
-    assert.equal(savedServers().a.baseurl, OLD_SERVER.baseurl);
-    assert.equal(savedServers().a.Name, OLD_SERVER.baseurl);
-    assert.equal(requests.length, 1, 'connects by itself');
-    assert.match(requests[0], /System\/Info\/Public/);
-});
-
-test('newer entries and unusable old ones are left alone', () => {
-    const newerServers = { b: { baseurl: 'https://new.example', auto_connect: false, id: 'b', Name: 'New' } };
-    const withNewerEntries = loadStartPage({
-        connected_server: JSON.stringify(OLD_SERVER), connected_servers: JSON.stringify(newerServers)
-    });
-
-    withNewerEntries.page.Init();
-    assert.deepEqual(withNewerEntries.savedServers(), newerServers);
-
-    const withUnusableEntry = loadStartPage({ connected_server: JSON.stringify(newerServers) });
-
-    withUnusableEntry.page.Init();
-    assert.equal(withUnusableEntry.savedServers(), null);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0], /^https:\/\/tv\.example\/System\/Info\/Public/);
 });
 
 test('after a changed server id a second try connects', () => {
-    const { page, savedServers } = loadStartPage({ connected_server: JSON.stringify(OLD_SERVER) });
-    const connect = () => page.handleSuccessServerInfo({ Id: 'c', ServerName: 'S' }, OLD_SERVER.baseurl, false);
+    const { page, savedServers } = loadStartPage({ connected_servers: JSON.stringify(SAVED_SERVERS) });
+    const connect = () => page.handleSuccessServerInfo({ Id: 'c', ServerName: 'S' }, SAVED_SERVERS.a.baseurl, false);
 
     page.Init();
     assert.equal(connect(), false, 'warns first');
