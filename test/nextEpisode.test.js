@@ -6,7 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run, settle } = require('./helper');
+const { run, settle, createServerAnswers } = require('./helper');
 
 const COUNTDOWN_OF_JELLYFIN = '40';
 
@@ -21,10 +21,26 @@ function loadUpNext(nextEpisodeSeconds, segments = CREDITS_TO_THE_END) {
     const countdown = { textContent: COUNTDOWN_OF_JELLYFIN };
     const upNext = { clicks: 0, isOpen: true, video, countdown, intervalCallbacks };
     const startButton = { click() { upNext.clicks++; upNext.isOpen = false; } };
-    const dialog = { querySelector: (selector) => /countdown/.test(selector) ? countdown : startButton };
+    const hideButton = {
+        click() { upNext.isOpen = false; },
+        insertAdjacentHTML(position, html) {
+            upNext.skipButton = { html, addEventListener(type, listener) { this.click = listener; } };
+        }
+    };
+    const dialog = {
+        querySelector: (selector) => ({
+            '.upNextDialog-countdownText': countdown,
+            '.btnStartNow': startButton,
+            '.btnHide': hideButton,
+            '.btnSkipCredits': upNext.skipButton
+        })[selector]
+    };
 
-    run(['inject/nextEpisode.js'], {
+    upNext.server = createServerAnswers();
+    run(['inject/serverAnswers.js', 'inject/nextEpisode.js'], {
+        XMLHttpRequest: upNext.server.XMLHttpRequest,
         AppSettings: { nextEpisodeSeconds },
+        navigator: { language: 'de-DE' },
         setInterval: (callback) => intervalCallbacks.push(callback),
         document: { querySelector: (selector) => selector === 'video' ? video : upNext.isOpen ? dialog : null },
         ApiClient: {
@@ -106,4 +122,49 @@ test('an episode without credits at its end plays completely', async () => {
         assert.equal(upNext.clicks, 0, name);
         assert.equal(upNext.countdown.textContent, COUNTDOWN_OF_JELLYFIN, name);
     }
+});
+
+test('the next episode is offered at the start of credits that last until the end', () => {
+    const readCreditsEnd = (creditsEnd, nextEpisodeSeconds = 10, Type = 'Outro') => {
+        const { server } = loadUpNext(nextEpisodeSeconds);
+
+        server.answer = JSON.stringify({ MediaSources: [{ Id: ITEM_ID, RunTimeTicks: 1440 * TICKS_PER_SECOND }] });
+        server.request('https://s/Items/1/PlaybackInfo?UserId=1');
+        server.answer = JSON.stringify({ Items: [{ Type, StartTicks: 0, EndTicks: creditsEnd * TICKS_PER_SECOND }] });
+        return JSON.parse(server.request(`https://s/MediaSegments/${ITEM_ID}?includeSegmentTypes=Outro`)).Items[0].EndTicks
+            / TICKS_PER_SECOND;
+    };
+
+    assert.equal(readCreditsEnd(1427), 1440);
+    assert.equal(readCreditsEnd(1300), 1300, 'a scene after the credits');
+    assert.equal(readCreditsEnd(1500), 1500, 'marks of a longer cut');
+    assert.equal(readCreditsEnd(1427, 10, 'Preview'), 1427);
+    assert.equal(readCreditsEnd(1427, 0), 1427, 'option off');
+});
+
+test('the countdown is right at once if jellyfin-web has asked for the credits', () => {
+    const upNext = loadUpNext(10, []);
+
+    upNext.server.answer = JSON.stringify({ Items: [{ Type: 'Outro', StartTicks: 0, EndTicks: 1440 * TICKS_PER_SECOND }] });
+    upNext.server.request(`https://s/MediaSegments/${ITEM_ID}?includeSegmentTypes=Outro`);
+    upNext.check();
+    assert.equal(upNext.countdown.textContent, '10');
+});
+
+test('credits with something after them can be skipped', async () => {
+    const upNext = loadUpNext(10);
+
+    await upNext.reopen();
+    upNext.play(1);
+    assert.match(upNext.skipButton.html, /Abspann überspringen/);
+    upNext.skipButton.click();
+    assert.equal(upNext.video.currentTime, 1425);
+    assert.equal(upNext.isOpen, false);
+    upNext.play(14);
+    assert.equal(upNext.clicks, 0, 'the rest plays to its end');
+
+    const upNextWithoutScene = loadUpNext(10, [{ Type: 'Outro', start: 50, end: 1439 }]);
+    await upNextWithoutScene.reopen();
+    upNextWithoutScene.play(1);
+    assert.equal(upNextWithoutScene.skipButton, undefined);
 });

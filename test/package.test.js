@@ -40,6 +40,6 @@ test('new scripts use only syntax that old TVs know', () => {
 
     files.forEach((name) => {
         const code = read('js/' + name).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-        assert.doesNotMatch(code, /=>|`|\b(?:let|const|class|async|await)\b|\?\.|\?\?/, name);
+        assert.doesNotMatch(code, /=>|`|\b(?:let|const|class(?!=)|async|await)\b|\?\.|\?\?/, name);
     });
 });

@@ -11,6 +11,11 @@
  *
  * Only during credits that last until the end. An episode without credits, or
  * with a scene after them, plays to its end.
+ *
+ * jellyfin-web offers the next episode at the start of the credits if they are
+ * marked up to the very end, otherwise only 30 seconds before it. The marks
+ * often stop some seconds early, so extend them. What follows the credits then
+ * has its own button, because jellyfin-web only skips to the next episode.
  */
 (function () {
     'use strict';
@@ -19,15 +24,47 @@
     var CHECK_INTERVAL_MS = 500;
     var JUMP_SECONDS = 5; // a larger step between two checks is a jump
     var AFTER_CREDITS_SECONDS = 20; // a preview or a logo, not a scene
+    var MIN_SCENE_SECONDS = 3;
     var TICKS_PER_SECOND = 10000000;
+    var PLAYBACK_INFO_URL = /\/Items\/[^/?]+\/PlaybackInfo(\?|$)/i;
+    var SEGMENTS_URL = /\/MediaSegments\/([^/?]+)(\?|$)/i;
 
+    var isGerman = /^de/i.test(navigator.language || '');
     var dialog = null;
     var dialogObserver = null;
     var playedSeconds = 0; // since the dialog opened or since a jump
     var lastPosition = 0;
     var credits = []; // of the episode that plays
+    var runTimeTicks = {}; // by media source
+    var receivedCredits = {}; // by media source, of the current playback
 
     if (!SECONDS) return;
+
+    window.AppServerAnswers.onAnswer(PLAYBACK_INFO_URL, function (playback) {
+        runTimeTicks = {};
+        receivedCredits = {};
+        (playback.MediaSources || []).forEach(function (source) { runTimeTicks[source.Id] = source.RunTimeTicks; });
+    });
+
+    window.AppServerAnswers.onAnswer(SEGMENTS_URL, function (result, url) {
+        var sourceId = SEGMENTS_URL.exec(url)[1];
+        var end = runTimeTicks[sourceId];
+
+        receivedCredits[sourceId] = findCredits(result);
+        (result.Items || []).forEach(function (segment) {
+            var isAtTheEnd = segment.EndTicks < end && segment.EndTicks >= end - AFTER_CREDITS_SECONDS * TICKS_PER_SECOND;
+
+            if (segment.Type === 'Outro' && isAtTheEnd) segment.EndTicks = end;
+        });
+    });
+
+    function findCredits(result) {
+        return (result.Items || []).filter(function (segment) {
+            return segment.Type === 'Outro';
+        }).map(function (segment) {
+            return { start: segment.StartTicks / TICKS_PER_SECOND, end: segment.EndTicks / TICKS_PER_SECOND };
+        });
+    }
 
     function remainingSeconds() {
         return Math.max(0, Math.ceil(SECONDS - playedSeconds));
@@ -50,12 +87,23 @@
     }
 
     // The server also has marks that belong to another cut of the episode.
-    function isInLastCredits(video) {
-        return credits.some(function (segment) {
-            var start = segment.StartTicks / TICKS_PER_SECOND;
-            var end = segment.EndTicks / TICKS_PER_SECOND;
+    function findLastCredits(video) {
+        return credits.filter(function (segment) {
+            return segment.start <= video.currentTime && video.currentTime <= segment.end
+                && segment.end >= video.duration - AFTER_CREDITS_SECONDS;
+        })[0];
+    }
 
-            return start <= video.currentTime && video.currentTime <= end && end >= video.duration - AFTER_CREDITS_SECONDS;
+    function addSkipCreditsButton(video, creditsEnd) {
+        var hideButton = dialog.querySelector('.btnHide');
+        var label = isGerman ? 'Abspann überspringen' : 'Skip credits';
+
+        if (!hideButton || dialog.querySelector('.btnSkipCredits')) return;
+        hideButton.insertAdjacentHTML('beforebegin', '<button type="button" is="emby-button"'
+            + ' class="raised raised-mini btnSkipCredits upNextDialog-button">' + label + '</button>');
+        dialog.querySelector('.btnSkipCredits').addEventListener('click', function () {
+            hideButton.click();
+            video.currentTime = creditsEnd;
         });
     }
 
@@ -63,11 +111,12 @@
         var itemId = /\/videos\/([0-9a-f-]{32,36})\//i.exec(video.currentSrc);
         var openDialog = dialog;
 
-        credits = [];
-        if (!itemId || !window.ApiClient) return;
+        credits = (itemId && receivedCredits[itemId[1]]) || [];
+        // Ask only if jellyfin-web did not, so that the countdown is right at once.
+        if (credits.length || !itemId || !window.ApiClient) return;
         window.ApiClient.getJSON(window.ApiClient.getUrl('MediaSegments/' + itemId[1])).then(function (result) {
             if (dialog !== openDialog) return;
-            credits = result.Items.filter(function (segment) { return segment.Type === 'Outro'; });
+            credits = findCredits(result);
         }, function (error) {
             console.log('Credits not found: ' + error);
         });
@@ -85,7 +134,7 @@
         playedSeconds = 0;
         lastPosition = video.currentTime;
         loadCredits(video);
-        dialogObserver = new MutationObserver(function () { if (isInLastCredits(video)) showRemaining(); });
+        dialogObserver = new MutationObserver(function () { if (findLastCredits(video)) showRemaining(); });
         dialogObserver.observe(dialog, { childList: true, subtree: true });
     }
 
@@ -108,17 +157,20 @@
     setInterval(function () {
         var video = document.querySelector('video');
         var visibleDialog = document.querySelector('.upNextDialog:not(.hide):not(.upNextDialog-hidden)');
+        var lastCredits;
 
         if (!video || !visibleDialog) {
             unwatchDialog();
             return;
         }
         if (visibleDialog !== dialog) watchDialog(visibleDialog, video);
-        if (!isInLastCredits(video)) {
+        lastCredits = findLastCredits(video);
+        if (!lastCredits) {
             playedSeconds = 0;
             lastPosition = video.currentTime;
             return;
         }
+        if (lastCredits.end <= video.duration - MIN_SCENE_SECONDS) addSkipCreditsButton(video, lastCredits.end);
         countPlayedTime(video);
         if (!countdownText() || video.paused) return;
         showRemaining();
