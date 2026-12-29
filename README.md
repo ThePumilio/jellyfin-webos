@@ -5,6 +5,8 @@ This is a small wrapper around the web interface provided by the server (https:/
 
 ## About this fork
 
+I am not a native English speaker. Claude (AI) translated my findings into English and helped to write the code.
+
 A fork of [jellyfin/jellyfin-webos](https://github.com/jellyfin/jellyfin-webos), not an official Jellyfin release.
 
 Fixed for every TV:
