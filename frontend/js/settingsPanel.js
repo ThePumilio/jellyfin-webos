@@ -54,6 +54,12 @@ var settingsPanel = (function () {
         help: inLanguage('Only during credits that last until the end. Other episodes play completely.',
             'Nur während eines Abspanns, der bis zum Ende geht. Andere Folgen laufen ganz durch.')
     }, {
+        name: 'resumePlaylists',
+        choices: ON_OFF,
+        title: inLanguage('Continue playlists', 'Playlists fortsetzen'),
+        help: inLanguage('A playlist started from a phone continues with the first item you have not watched.',
+            'Eine vom Handy gestartete Playlist geht mit dem ersten Titel weiter, den du noch nicht gesehen hast.')
+    }, {
         name: 'remoteVolume',
         choices: ON_OFF,
         title: inLanguage('Phone controls the TV volume', 'Handy steuert die Lautstärke'),

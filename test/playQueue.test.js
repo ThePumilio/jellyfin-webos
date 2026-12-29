@@ -15,7 +15,7 @@ const itemNumber = (id) => Number(id.slice(1));
 
 // The queue of jellyfin-web, which takes the Play commands of the socket
 function createWebQueue() {
-    const webQueue = { items: [], largestBatch: 0, refillsToDrop: 0 };
+    const webQueue = { items: [], largestBatch: 0, refillsToDrop: 0, startedWith: null };
     let entryCount = 0;
     const toEntries = (numbers) => numbers.map((number) => ({ Id: itemId(number), PlaylistItemId: 'p' + entryCount++ }));
 
@@ -28,6 +28,7 @@ function createWebQueue() {
         webQueue.largestBatch = Math.max(webQueue.largestBatch, numbers.length);
         if (command.PlayCommand === 'PlayNow') {
             webQueue.replace(numbers);
+            webQueue.startedWith = { item: numbers[command.StartIndex || 0], positionTicks: command.StartPositionTicks || 0 };
         } else if (command.PlayCommand === 'PlayNext') {
             webQueue.items.splice(1, 0, ...toEntries(numbers));
         } else if (webQueue.refillsToDrop) {
@@ -79,12 +80,13 @@ function createServer() {
 }
 
 // A TV page with both scripts, fresh for every test
-function createPlayer() {
+function createPlayer(AppSettings) {
     const webQueue = createWebQueue();
     const timers = createTimers();
     const server = createServer();
     let video = {};
     const page = run(['inject/controlSocket.js', 'inject/playQueue.js'], {
+        AppSettings,
         WebSocket: FakeSocket,
         MessageEvent,
         document: { querySelector: () => video },
@@ -219,8 +221,8 @@ const FILM = 9000;
 const PLAYLIST_WITH_FILM = [0, 1, 2, FILM, 3, 4];
 const SORTED_BY_NAME = [0, 1, 2, 3, 4, FILM];
 
-function createPlayerWithPlaylists() {
-    const player = createPlayer();
+function createPlayerWithPlaylists(AppSettings) {
+    const player = createPlayer(AppSettings);
     const toItems = (numbers) => numbers.map((number) => ({
         Id: itemId(number), SortName: number === FILM ? 'z film' : String(number).padStart(4, '0')
     }));
@@ -266,4 +268,37 @@ test('items added while the order is looked up join the list', async () => {
         await Promise.all([start, player.sendFromPhone([4000], playCommand)]);
         assert.deepEqual(player.queuedNumbers(), expected, playCommand);
     }
+});
+
+test('a playlist continues with the first item not watched', async () => {
+    const watched = { Played: true, PlaybackPositionTicks: 0 };
+    const lookedIntoAgain = { Played: true, PlaybackPositionTicks: 300 };
+    const stopped = { Played: false, PlaybackPositionTicks: 700 };
+    const start = async (userData, settings = { resumePlaylists: true }, numbers = SORTED_BY_NAME, startIndex = 0) => {
+        const player = createPlayerWithPlaylists(settings);
+
+        player.server.playlists[1].forEach((item) => { item.UserData = userData[itemNumber(item.Id)] || { Played: false }; });
+        await player.sendFromPhone(numbers, 'PlayNow', startIndex);
+        return player.webQueue.startedWith;
+    };
+    const allWatched = Object.fromEntries(PLAYLIST_WITH_FILM.map((number) => [number, watched]));
+
+    assert.deepEqual(await start({}), { item: 0, positionTicks: 0 }, 'nothing watched');
+    assert.deepEqual(await start({ 0: lookedIntoAgain, 1: watched, 4: watched }), { item: 2, positionTicks: 0 });
+    assert.deepEqual(await start({ 0: watched, 1: watched, 2: watched, [FILM]: stopped }), { item: FILM, positionTicks: 700 });
+    assert.deepEqual(await start(allWatched), { item: 0, positionTicks: 0 }, 'all watched');
+    assert.deepEqual(await start({ 0: watched }, {}), { item: 0, positionTicks: 0 }, 'option off');
+    assert.deepEqual(await start({ 0: watched }, undefined, SORTED_BY_NAME, 3), { item: 3, positionTicks: 0 }, 'chosen item');
+    assert.deepEqual(await start({ 0: watched }, undefined, [FILM, 3, 0, 4, 2, 1]), { item: FILM, positionTicks: 0 }, 'shuffled');
+});
+
+test('a long playlist continues behind the first batch', async () => {
+    const player = createPlayer({ resumePlaylists: true });
+
+    player.server.playlists = [range(0, 400).map((number) => ({
+        Id: itemId(number), SortName: String(number).padStart(4, '0'),
+        UserData: { Played: number <= 320 }
+    }))];
+    await player.sendFromPhone(range(0, 400), 'PlayNow');
+    assert.deepEqual(player.playToEnd(), range(321, 400));
 });

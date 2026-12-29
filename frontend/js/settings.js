@@ -19,6 +19,7 @@ var appSettings = (function () {
         lightImages: 'auto',
         plainSubtitles: 'auto',
         nextEpisodeSeconds: 0, // 0: as jellyfin-web does it
+        resumePlaylists: 'off',
         remoteVolume: 'on',
         arcMax: 0,             // 0: unknown
         arcFull: 0
@@ -68,6 +69,7 @@ var appSettings = (function () {
             lightImages: isOn(choices.lightImages),
             plainSubtitles: isOn(choices.plainSubtitles),
             nextEpisodeSeconds: choices.nextEpisodeSeconds,
+            resumePlaylists: isOn(choices.resumePlaylists),
             remoteVolume: isOn(choices.remoteVolume),
             arcMax: choices.arcMax,
             arcFull: choices.arcMax ? Math.min(choices.arcFull || choices.arcMax, choices.arcMax) : 0

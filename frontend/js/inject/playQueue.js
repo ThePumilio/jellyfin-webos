@@ -142,18 +142,18 @@
         return firstIds.slice().sort().join() === secondIds.slice().sort().join();
     }
 
-    // Order of the first playlist with exactly these items, null if there is none
+    // Items in the order of the first playlist with exactly these, null if there is none
     function findOrder(playlists, itemIds) {
         var client = window.ApiClient;
 
         if (!playlists.length) return null;
         return client.getJSON(client.getUrl('Playlists/' + playlists[0].Id + '/Items', {
-            UserId: client.getCurrentUserId(), Fields: 'SortName', EnableImages: false, EnableUserData: false
+            UserId: client.getCurrentUserId(), Fields: 'SortName', EnableImages: false
         })).then(function (result) {
             var playlistIds = result.Items.map(function (item) { return item.Id; });
 
             if (!haveSameItems(playlistIds, itemIds)) return findOrder(playlists.slice(1), itemIds);
-            return isSortedByName(itemIds, result.Items) ? playlistIds : null;
+            return isSortedByName(itemIds, result.Items) ? result.Items : null;
         });
     }
 
@@ -167,17 +167,37 @@
         });
     }
 
+    // The first item that is not watched yet. Not the one played last: that may
+    // be an old one the user only looked into again.
+    function findResumePoint(playlistItems) {
+        var userData;
+
+        for (var i = 0; i < playlistItems.length; i++) {
+            userData = playlistItems[i].UserData || {};
+            if (!userData.Played) return { index: i, positionTicks: userData.PlaybackPositionTicks || 0 };
+        }
+        return { index: 0, positionTicks: 0 };
+    }
+
     // The server sorts a playlist by name before it sends the Play command
     // (TranslateItemForPlayback, 12.4), so films end up behind all episodes.
     function startInPlaylistOrder(socket, message) {
         var ownStart = { nextIds: [], lastIds: [] };
 
-        function start(orderedIds) {
-            var itemIds = orderedIds || message.Data.ItemIds;
+        function start(playlistItems) {
+            var command = message.Data;
+            var itemIds = playlistItems ? playlistItems.map(function (item) { return item.Id; }) : command.ItemIds;
+            var resumePoint = { index: 0, positionTicks: 0 };
 
             if (pendingStart !== ownStart) return; // started already or replaced
             pendingStart = null;
-            message.Data.ItemIds = itemIds.slice(0, 1).concat(ownStart.nextIds, itemIds.slice(1), ownStart.lastIds);
+            if (playlistItems && window.AppSettings && window.AppSettings.resumePlaylists) {
+                resumePoint = findResumePoint(playlistItems);
+                command.StartIndex = resumePoint.index;
+                command.StartPositionTicks = resumePoint.positionTicks;
+            }
+            command.ItemIds = itemIds.slice(0, resumePoint.index + 1)
+                .concat(ownStart.nextIds, itemIds.slice(resumePoint.index + 1), ownStart.lastIds);
             forgetWaiting();
             startFirstBatch(socket, message);
         }
