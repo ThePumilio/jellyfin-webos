@@ -25,6 +25,8 @@
     var HARD_SPACE = /\\h/g;
     var SHORTEST_TICKS = 2000000; // 0.2 seconds
     var MOST_TEXTS = 3; // at the same time
+    var LABEL_LENGTH = 20; // a sign up to this length is a label, such as a word on a drawing
+    var LABEL_SEPARATOR = ' · ';
     var SIGN_START = '<span style="display:inline-block;font-size:70%;line-height:1.2">';
     var SIGN_END = '</span>';
     var STYLED_FILE = /\/Stream\.(ass|ssa)(?=\?|$)/i;
@@ -90,14 +92,34 @@
         return changeTimes;
     }
 
+    function isLabel(line) {
+        return line.isSign && line.text.length <= LABEL_LENGTH && line.text.indexOf('\n') === -1;
+    }
+
+    function withoutRepeats(lines) {
+        return lines.filter(function (line, i) {
+            return !lines.slice(i + 1).some(function (later) { return later.text === line.text; });
+        });
+    }
+
+    // A drawing can have more labels than there is room for rows.
+    function joinLabels(lines) {
+        var labels = lines.filter(isLabel);
+        var others = lines.filter(function (line) { return !isLabel(line); });
+
+        if (lines.length <= MOST_TEXTS || labels.length < 2) return lines;
+        return [{
+            text: labels.map(function (label) { return label.text; }).join(LABEL_SEPARATOR),
+            isSign: true
+        }].concat(others);
+    }
+
     // Signs above and smaller, spoken text below, so that it stays in its place
     function joinTexts(visibleLines) {
         var signs = visibleLines.filter(function (line) { return line.isSign; });
         var spoken = visibleLines.filter(function (line) { return !line.isSign; });
 
-        return signs.concat(spoken).filter(function (line, i, lines) {
-            return !lines.slice(i + 1).some(function (later) { return later.text === line.text; });
-        }).slice(-MOST_TEXTS).map(function (line) {
+        return joinLabels(withoutRepeats(signs.concat(spoken))).slice(-MOST_TEXTS).map(function (line) {
             return line.isSign ? SIGN_START + line.text + SIGN_END : line.text;
         }).join('\n');
     }

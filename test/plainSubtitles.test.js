@@ -100,6 +100,8 @@ test('texts at the same time are shown together', async () => {
         [[small('sign'), 1, 2], [`${small('sign')}\nspoken`, 2, 4], [small('sign'), 4, 5], ['later', 8, 9]], 'spoken text is below');
     assert.deepEqual(await loadLines([['same', 1, 3], [sign('same'), 1, 3]]), [['same', 1, 3]]);
     assert.deepEqual(await loadLines([['spoken', 1, 3]].concat(['a', 'b', 'c', 'd'].map((text) => [sign(text), 1, 3]))),
-        [[`${small('c')}\n${small('d')}\nspoken`, 1, 3]], 'not too many');
+        [[`${small('a · b · c · d')}\nspoken`, 1, 3]], 'all labels of a drawing');
+    assert.deepEqual(await loadLines([['spoken', 1, 3]].concat(['a', 'b', 'c'].map((text) => [sign(`${text}: longer than one label`), 1, 3]))),
+        [[`${small('b: longer than one label')}\n${small('c: longer than one label')}\nspoken`, 1, 3]], 'not too many');
     assert.deepEqual(await loadLines([['one', 1, 3.05], ['two', 3, 5]]), [['one', 1, 3], ['two', 3, 5]], 'no flicker');
 });
