@@ -106,6 +106,10 @@ function backPressed() {
 
 document.onkeydown = function (evt) {
     evt = evt || window.event;
+    if (settingsPanel.isOpen()) {
+        settingsPanel.onKey(evt);
+        return;
+    }
     switch (evt.keyCode) {
         case 37:
             leftArrowPressed();
@@ -453,7 +457,11 @@ function getTextToInject(success, failure) {
         'js/webOS.js',
         'js/inject/controlSocket.js',
         'js/inject/playQueue.js',
+        'js/inject/remoteVolume.js',
         'js/inject/capabilities.js',
+        'js/inject/lightImages.js',
+        'js/inject/plainSubtitles.js',
+        'js/inject/nextEpisode.js',
         'css/webOS.css'
     ];
 
@@ -486,10 +494,36 @@ function injectStyleText(document, text) {
     document.body.appendChild(style);
 }
 
+// Send the TV's volume to jellyfin-web
+function sendVolume(data) {
+    var contentWindow = document.querySelector('#contentFrame').contentWindow;
+
+    if (contentWindow) contentWindow.postMessage({ type: 'Volume.level', data: data }, '*');
+}
+
+var lastHandoff = null;
 var releaseContent = null; // stops watching the content frame
+
+// Load jellyfin-web again, so that changed options take effect
+function reloadContent() {
+    var contentFrame = document.querySelector('#contentFrame');
+
+    if (!lastHandoff || contentFrame.style.display === 'none') return;
+
+    if (releaseContent) releaseContent();
+
+    function onBlank() {
+        contentFrame.removeEventListener('load', onBlank);
+        handoff(lastHandoff.url, lastHandoff.bundle);
+    }
+
+    contentFrame.addEventListener('load', onBlank);
+    contentFrame.src = 'about:blank';
+}
 
 function handoff(url, bundle) {
     console.log("Handoff called with: ", url)
+    lastHandoff = { url: url, bundle: bundle };
     if (releaseContent) releaseContent();
     //hideConnecting();
 
@@ -500,6 +534,7 @@ function handoff(url, bundle) {
     var contentWindow = contentFrame.contentWindow;
 
     var timer;
+    var settings;
     var injectedDocument = null;
 
     // jellyfin-web starts from deferred scripts, which run before
@@ -513,6 +548,7 @@ function handoff(url, bundle) {
 
         injectScriptText(contentDocument, 'window.AppInfo = ' + JSON.stringify(appInfo) + ';');
         injectScriptText(contentDocument, 'window.DeviceInfo = ' + JSON.stringify(deviceInfo) + ';');
+        injectScriptText(contentDocument, 'window.AppSettings = ' + JSON.stringify(settings) + ';');
 
         if (bundle.js) {
             injectScriptText(contentDocument, bundle.js);
@@ -525,6 +561,7 @@ function handoff(url, bundle) {
         contentFrame.removeEventListener('load', onLoad);
 
         injectShell();
+        tvVolume.publish();
 
         if (bundle.css) {
             injectStyleText(contentFrame.contentDocument, bundle.css);
@@ -578,12 +615,15 @@ function handoff(url, bundle) {
     // Ensure deviceInfo is available before loading the iframe.
     // webOS.deviceInfo() is an async Luna service call that may not have completed yet.
     waitForDeviceInfo(function () {
+        settings = appSettings.resolve(deviceInfo);
+        tvVolume.start(settings, sendVolume);
         contentFrame.style.display = '';
         contentFrame.src = url;
     });
 }
 
 window.addEventListener('message', function (msg) {
+    var source = msg.source;
     msg = msg.data;
 
     var contentFrame = document.querySelector('#contentFrame');
@@ -599,6 +639,15 @@ window.addEventListener('message', function (msg) {
             break;
         case 'AppHost.exit':
             webOS.platformBack();
+            break;
+        case 'openClientSettings':
+            settingsPanel.open();
+            break;
+        case 'Volume.change':
+            if (source === contentFrame.contentWindow) tvVolume.change(msg.data.steps);
+            break;
+        case 'Volume.mute':
+            if (source === contentFrame.contentWindow) tvVolume.mute(msg.data.muted);
             break;
     }
 });

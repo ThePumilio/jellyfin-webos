@@ -12,6 +12,9 @@
 	<script src="webOSTVjs-1.2.11/webOSTV.js" charset="utf-8"></script>
 	<script src="js/ajax.js" charset="utf-8"></script>
 	<script src="js/storage.js" charset="utf-8"></script>
+	<script src="js/settings.js" charset="utf-8"></script>
+	<script src="js/tvVolume.js" charset="utf-8"></script>
+	<script src="js/settingsPanel.js" charset="utf-8"></script>
 	<script src="js/index.js"></script>
 </head>
 
@@ -32,6 +35,7 @@
 					<label for="auto_connect">Automatically connect on app launch.</label>
 				</div>
 				<button id="connect" type="button" onclick="return handleServerSelect();" tabindex="2">Connect</button>
+				<button id="options" type="button" onclick="settingsPanel.open();" tabindex="3">Options</button>
 				<ul id="serverlist"></ul>
 			</form>
 		</div>
@@ -41,6 +45,7 @@
 		</div>
 	</div>
 	<iframe id="contentFrame" style="display: none;"></iframe>
+	<div id="settingsPanel" style="display: none;"></div>
 </body>
 
 </html>

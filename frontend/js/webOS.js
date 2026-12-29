@@ -32,7 +32,8 @@
         'subtitleappearancesettings',
         'subtitleburnsettings',
         'chromecast',
-        'multiserver'
+        'multiserver',
+        'clientsettings'
     ];
 
     window.NativeShell = {
@@ -106,6 +107,10 @@
 
         selectServer: function () {
             postMessage('selectServer');
+        },
+
+        openClientSettings: function () {
+            postMessage('openClientSettings');
         },
 
         downloadFile: function (url) {

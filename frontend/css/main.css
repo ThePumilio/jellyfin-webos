@@ -162,3 +162,59 @@ server_card_url
     overflow : hidden;
     text-overflow: ellipsis;
 }
+
+#settingsPanel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background-color: #101010;
+    outline: none;
+}
+
+.settings_box {
+    width: 70%;
+    margin: 3% auto 0;
+}
+
+.settings_title {
+    margin: 0 0 1em;
+    font-size: 1.4em;
+}
+
+.settings_row {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-justify-content: space-between;
+            justify-content: space-between;
+    padding: .6em .8em;
+    margin: .3em 0;
+    border-radius: .2rem;
+    background-color: #292929;
+}
+
+.settings_current {
+    background-color: #00A4DC;
+}
+
+.settings_value {
+    white-space: nowrap;
+    margin-left: 1em;
+}
+
+.settings_arrow {
+    padding: 0 .5em;
+}
+
+.settings_help {
+    min-height: 1.2em;
+    margin: .8em 0 .5em;
+}
+
+.settings_keys {
+    margin: 0;
+    color: #AAA;
+}

@@ -8,3 +8,17 @@
 .layout-tv body::-webkit-scrollbar {
     display: none;
 }
+
+/* Option "Lighter images": shadows and transitions on cards are redrawn on every step. */
+[data-light-images] .layout-tv .card,
+[data-light-images] .layout-tv .cardBox,
+[data-light-images] .layout-tv .cardScalable,
+[data-light-images] .layout-tv .cardImageContainer,
+[data-light-images].layout-tv .card,
+[data-light-images].layout-tv .cardBox,
+[data-light-images].layout-tv .cardScalable,
+[data-light-images].layout-tv .cardImageContainer {
+    -webkit-transition: none !important;
+    transition: none !important;
+    box-shadow: none !important;
+}
