@@ -70,6 +70,10 @@ function createServer() {
         reportPlaybackStart: () => 'reported',
         getCurrentUserId: () => 'u',
         getUrl: (url) => url,
+        getItem: async (userId, id) => {
+            if (server.isDown) throw new Error('offline');
+            return { Type: server.playlists[id] ? 'Playlist' : 'Movie' };
+        },
         getItems: async () => {
             if (server.isDown) throw new Error('offline');
             return { Items: server.playlists.map((items, i) => ({ Id: i, ChildCount: items.length })) };
@@ -113,7 +117,8 @@ function createPlayer(AppSettings) {
         MessageEvent,
         location: { hash: '#/details?id=0&serverId=s' },
         document: {
-            querySelector: (selector) => (selector === '[data-playlistid="0"]' ? server.playlists[0] : video),
+            // The list of the playlist is not loaded yet.
+            querySelector: (selector) => (selector.startsWith('video') ? video : null),
             addEventListener: (type, handle) => { playButton.handle = handle; }
         },
         setTimeout: timers.set,

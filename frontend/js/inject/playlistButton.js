@@ -16,12 +16,20 @@
     var isStarting = false;
     var isLeftToWeb = false;
 
-    // The page shows a playlist if its list has rows of one.
-    function findShownPlaylist() {
+    function findShownItemId() {
         var idInAddress = /[?&]id=([\w-]+)/.exec(window.location.hash);
-        var playlistId = idInAddress && idInAddress[1];
 
-        return playlistId && document.querySelector('[data-playlistid="' + playlistId + '"]') ? playlistId : null;
+        return idInAddress && idInAddress[1];
+    }
+
+    // Asks the server, because the button is there long before the list of a long playlist.
+    function startIfPlaylist(itemId) {
+        var client = window.ApiClient;
+
+        return client.getItem(client.getCurrentUserId(), itemId).then(function (item) {
+            if (item.Type !== 'Playlist') throw new Error('no playlist');
+            return window.AppPlayQueue.startPlaylist(itemId);
+        });
     }
 
     function leaveToWeb(button) {
@@ -35,18 +43,18 @@
 
     document.addEventListener('click', function (event) {
         var button = event.target.closest('.btnPlay');
-        var playlistId = button && !isLeftToWeb && findShownPlaylist();
+        var itemId = button && !isLeftToWeb && window.ApiClient && findShownItemId();
 
-        if (!playlistId) return;
+        if (!itemId) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (isStarting) return;
         isStarting = true;
-        window.AppPlayQueue.startPlaylist(playlistId).then(function () {
+        startIfPlaylist(itemId).then(function () {
             isStarting = false;
         }, function (error) {
             isStarting = false;
-            console.log('Playlist left to jellyfin-web: ' + error);
+            console.log('Play button left to jellyfin-web: ' + error);
             leaveToWeb(button);
         });
     }, true);
